@@ -214,7 +214,7 @@ DATA.Economy.Cash = 5 check("or saved for", X.nextJob({}) == nil and X.savingFor
 D.bays = function() return { { bay = "C1", live = true, loop = false } } end check("a pod with no loop: no liquid rack ordered there", D.bestKind() ~= "GenA" and D.bestKind() ~= "Liquid" and D.freeBays() == 0)
 D.bays = function() return { { bay = "A3", live = true } } end j() check("no pod while a bay is free", not D.wantsRoom())
 check("but ordered ahead with plenty of cash", X.nextJob({}).id == "DesertPod2") DATA.Economy.Cash = 5e9 check("and not when it is a fifth of it", X.nextJob({}) == nil) DATA.Economy.Cash = 1e12
-kinds.KindOrder[4] = "GenB" kinds.Kinds.GenB = { TF = 204800, Rank = 3, Rack = "RackR4L", Fiber = true } DATA.HandBuilt.GenBNode = 1 DATA.Training.Gen = 8
+kinds.KindOrder[4] = "GenB" kinds.Kinds.GenB = { TF = 204800, Rank = 3, Rack = "RackR4L", Fiber = true, Chassis = "NodeGenB", Nodes = 4 } DATA.HandBuilt.GenBNode = 1 DATA.Training.Gen = 8
 check("the E8 waits for the last pod", not D.kindOpen("GenB")) X.jobs = function() return {} end check("then it goes", D.kindOpen("GenB"))
 -- the farm builds too: the technicians' share of the bays
 O["buildai.buy"], O["buildai.racks"], O["buildai.fiber"], O["buildai.crew"], O["buildai.upgrade"] = true, true, false, false, false
@@ -233,7 +233,7 @@ G2.bestMode = function() return true end G2.bestNode = function() return "NodeGe
 K2.waitingNodes = function() return 0 end BA.locked = function() return false end BA.sockets = function() return {} end BA.machineOf = function() return {} end
 BA.classes = function() return { G = { case = "NodeGenA", prebuilt = "NodeGenABuilt" } } end
 local function rack(bay, id) local r = { uid = bay, bay = bay, bolted = true, liquid = true, railCount = 4, rails = {} } for i = 1, 4 do r.rails[i] = { id = id, tf = 12800 } end return r end
-K2.bays = function() return {} end
+K2.bays = function() return {} end D.bays = function() return {} end G2.budget = G2.budget or function() return DATA.Economy.Cash end
 local SW = { racks = { rack("A7", "NodeGenA"), rack("B2", "NodeL8"), rack("A1", "NodeL8") }, boxes = {}, machines = {}, byUid = {}, used = {} }
 D.full = true check("swap: the L8 rack in the lit row, not an A8 one or a dark one", D.rackToSwap(SW) == SW.racks[3])
 SW.racks[1].rails[4] = nil check("swap: none while a lit rail is free", K2.freeRails(SW, true, true) == 1 and D.rackToSwap(SW) == nil) SW.racks[1].rails[4] = { id = "NodeGenA", tf = 1 }
@@ -243,7 +243,51 @@ D.ordered_.C2 = clock check("swap: not one the technicians work on", D.rackToSwa
 check("technicians: no weak rack once the L8 is open", D.weakKind("Datacenter") and not D.weakKind("Liquid"))
 JSON.w = { { Id = 1, Bay = "C1", State = "Working", Work = 2, Kind = "Datacenter" }, { Id = 2, Bay = "C3", State = "Waiting", Work = 0, Kind = "Datacenter" }, { Id = 3, Bay = "C4", State = "Waiting", Work = 0, Kind = "Liquid" } } LP.attrs.StaffOrders = "w"
 check("technicians: a weak rack not started is called off", D.extraOrder().Id == 2) LP.attrs.StaffOrders = nil
+-- the E8: the hall full of A8 first, one bay for the first by hand, then rack by rack
+do
+  local function hall(n) return function() local o = {} for i = 1, n do o[i] = { bay = "Z" .. i, live = true } end return o end end
+  local function filling(n) D.bays = hall(n) D.fillAt = nil return D.fillFirst() end
+  check("e8: A8 while three bays are free, not at two", filling(3) == true and filling(2) == false)
+  D.bays = hall(3) D.fillAt = nil DATA.HandBuilt.GenANode = 1 check("e8: the technicians fill with A8 too", D.bestKind() ~= "GenB")
+  D.bays = hall(0) D.fillAt = nil
+  local cash, context, buyable = DATA.Economy.Cash, BA.unlockContext, BA.classBuyable
+  do -- the farm's own choice of node, from the shop's rows
+    local rows, buy, tf = BA.rows, BA.buyable, G2.nodeTf
+    G2.bestNode = keep[2] G2.nodeTf = function(id) return ({ NodeGenB = 51200, NodeGenA = 25600, NodeL8 = 12800 })[id] or 0 end
+    BA.rows = function() local o = {} for _, id in ipairs({ "NodeL8", "NodeGenA", "NodeGenB" }) do o[id] = { Kind = "Case", Form = "Server", Liquid = true } end return o end
+    BA.buyable = function() return true end
+    if G2.resetDesigns then G2.resetDesigns() end
+    filling(3) check("e8: the farm buys A8 while it fills", G2.bestNode() == "NodeGenA" and G2.laterNode("NodeGenB") and not G2.laterNode("NodeGenA") and not G2.oldNode("NodeGenA"))
+    filling(2) check("e8: then only E8", G2.bestNode() == "NodeGenB" and not G2.laterNode("NodeGenB"))
+    BA.rows, BA.buyable, G2.nodeTf = rows, buy, tf D.bays = hall(0) D.fillAt = nil
+  end
+  G2.bestNode = function() return "NodeGenB", 51200, true end G2.nodeTf = function(id) return ({ NodeGenB = 51200, NodeGenA = 25600 })[id] or 12800 end
+  BA.classes = function() return { GenBNode = { id = "GenBNode", case = "NodeGenB", price = 4e8 } } end BA.classBuyable = function() return true end
+  local hand = {} BA.unlockContext = function() return { HandBuilt = hand } end
+  local W = { racks = { rack("A7", "NodeGenA"), rack("A8", "NodeGenB") }, boxes = {}, machines = {}, byUid = {}, used = {} } D.full = true D.ordered_ = {}
+  check("e8: an A8 rack goes for the first one", D.rackToSwap(W) == W.racks[1])
+  W.machines = { { id = "NodeGenB" } } check("e8: no second rack before it runs", D.rackToSwap(W) == nil) W.machines = {}
+  D.bays = hall(1) check("e8: none while a bay is free", D.rackToSwap(W) == nil) D.bays = hall(0)
+  DATA.Economy.Cash = 7e8 check("e8: none it cannot pay for", D.rackToSwap(W) == nil)
+  DATA.Economy.Cash, BA.unlockContext, BA.classBuyable = cash, context, buyable
+end
 G2.bestMode, G2.bestNode, G2.nodeTf, G2.O, K2.waitingNodes, BA.locked, BA.sockets, BA.machineOf, BA.classes, D.full = table.unpack(keep, 1, 10)
+do -- the season's code, read once, without the name
+  local keepT, keepG, keepL = task, game.GetService, LP.FindFirstChild
+  local item = { IsA = function() return true end, GetFullName = function() return "RS.SeasonController" end }
+  local other = { IsA = function() return true end, GetFullName = function() return "RS.Shop" end }
+  local root = { GetDescendants = function() return { item, other } end } local none = { GetDescendants = function() return {} end }
+  local wrote, name = {}, tostring(LP.UserId)
+  task = setmetatable({ spawn = function(f) f() end, wait = function() end }, { __index = keepT })
+  game.GetService = function() return root end LP.FindFirstChild = function() return none end
+  LP.Name, LP.DisplayName = LP.Name or "Some-Name", LP.DisplayName or "Some-Name"
+  decompile = function() return "claim(" .. LP.Name .. ")" end local w, f = writefile, isfile
+  writefile = function(k, v) wrote[k] = v end isfile = function() return false end
+  D.seasonRead = nil D.readSeason() local text = wrote["KHub/season.txt"] or ""
+  check("season: its code is kept, nothing else, no name", text:find("SeasonController") and not text:find("RS.Shop") and text:find("claim%(ME%)") ~= nil)
+  wrote = {} D.readSeason() check("season: once", next(wrote) == nil)
+  writefile, isfile, decompile, task, game.GetService, LP.FindFirstChild = w, f, nil, keepT, keepG, keepL
+end
 -- deliveries
 DATA.Economy.Orders = { { Id = "PatchNet", Count = 7, At = 1 } } check("delivery: waited for", BA.coming().PatchNet == 7)
 for _ = 1, 8 do clock = clock + 40 BA.coming() end check("delivery: five minutes late, no longer", BA.coming().PatchNet == nil)

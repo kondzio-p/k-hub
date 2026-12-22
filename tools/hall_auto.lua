@@ -66,8 +66,15 @@ function D.rackToSwap(W)
   for _, entry in pairs(BA.classes()) do
     if entry.case == best and entry.prebuilt and BA.buyable(entry.prebuilt) and BA.classBuyable(entry) then class = entry end
   end
-  if not class or BA.price(class.prebuilt) * 4 > BA.cash() * 0.05 then return nil end
-  local full = D.full == true and K.waitingNodes(W, true) <= 0 and K.freeRails(W, true, true) <= 0 and K.railsNow(W, true, true) <= 0
+  -- (the first of its kind is built by hand from parts: one bay for it, and none more until it runs)
+  if not class then
+    for _, machine in ipairs(W.machines) do if machine.id == best then return nil end end
+    for _, entry in pairs(BA.classes()) do
+      if entry.case == best and BA.classBuyable(entry) and not BA.unlockContext().HandBuilt[entry.id] then class = { cost = entry.price } end
+    end
+  end
+  if not class or (class.cost or BA.price(class.prebuilt) * 4) > G.budget(G.O) * 0.5 then return nil end
+  local full = D.full == true and D.freeBays() <= 0 and K.waitingNodes(W, true) <= 0 and K.freeRails(W, true, true) <= 0 and K.railsNow(W, true, true) <= 0
   local pick, pickTf
   for _, rack in ipairs(W.racks) do
     if rack.bolted and rack.bay and (not rack.liquid or (full and BA.bayLit(rack.bay))) and not D.ordered5(rack.bay) and not BA.locked(rack) and not (K.refused[rack.uid .. "/sell"] and os.clock() - K.refused[rack.uid .. "/sell"] < 600) then
@@ -75,7 +82,7 @@ function D.rackToSwap(W)
       for _, node in pairs(rack.rails) do
         count += 1
         tf += node.tf or 0
-        if BA.fiberCase(node.id) or G.nodeTf(node.id) * 2 > bestTf or BA.locked(node) then old = false end
+        if node.id == best or G.nodeTf(node.id) * 2 > bestTf or BA.locked(node) then old = false end
         for _, socket in ipairs(old and BA.sockets(BA.machineOf(node.model)) or {}) do
           local part = socket.Part
           if part and ((BA.row(part.Id) or {}).Exclusive or BA.locked(W.byUid[part.Uid])) then old = false end
@@ -105,6 +112,46 @@ function D.freeBays()
     if bay.live and bay.loop ~= false and not bay.taken and not D.ordered5(bay.bay) then count += 1 end
   end
   return count
+end
+-- are there still pods to come or more than two bays to fill (looked at every 3 s: the planner asks for every node)
+function D.fillFirst()
+  if not D.fillAt or os.clock() - D.fillAt > 3 then
+    D.fillAt = os.clock()
+    D.filling = D.nextRoom() ~= nil or D.freeBays() > 2
+  end
+  return D.filling
+end
+-- The season's code, read once into KHub/season.txt: what a reward is claimed with is in no file read so far. Calls nothing.
+function D.readSeason()
+  if D.seasonRead or type(decompile) ~= "function" or type(writefile) ~= "function" then return end
+  D.seasonRead = true
+  if type(isfile) == "function" and select(2, pcall(isfile, "KHub/season.txt")) == true then return end
+  task.spawn(function()
+    task.wait(60)
+    local out, count = {}, 0
+    for _, root in ipairs({ game:GetService("ReplicatedStorage"), B.LP:FindFirstChild("PlayerScripts") }) do
+      for _, item in ipairs(root:GetDescendants()) do
+        if count < 40 and B.alive and item:IsA("LuaSourceContainer") and string.find(item:GetFullName(), "Season", 1, true) then
+          count += 1
+          local done, ok, text = false, false, nil
+          task.spawn(function()
+            ok, text = pcall(decompile, item)
+            done = true
+          end)
+          local start = os.clock()
+          while not done and os.clock() - start < 25 do task.wait(0.1) end
+          out[#out + 1] = "===== " .. item:GetFullName() .. "\n" .. (done and tostring(text) or "timed out")
+          task.wait(1)
+        end
+      end
+    end
+    if not B.alive or count == 0 then return end
+    local whole = table.concat(out, "\n")
+    for _, word in ipairs({ B.LP.Name, B.LP.DisplayName, tostring(B.LP.UserId) }) do
+      if #word > 3 then whole = string.gsub(whole, (string.gsub(word, "%p", "%%%0")), "ME") end
+    end
+    pcall(writefile, "KHub/season.txt", whole)
+  end)
 end
 -- is there nothing left for the technicians to put a rack in or make stronger, and few orders open: then the hall wants its
 -- next pod. (Not while the A8 still waits for its first node by hand: upgrades come before a pod.)
@@ -196,6 +243,7 @@ end
 
 local function moreWork(O)
   if not (D.hallBuilt() and BA.site == "Desert") or BA.mateId then return nil end
+  D.readSeason()
   local W = BA.W
   local spare = BA.cash() * (1 - (O.desertKeep or 10) / 100)
   -- 1) fiber for a powered row that has none

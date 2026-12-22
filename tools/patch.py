@@ -558,6 +558,50 @@ sub("""  icon = "cpu",
   tabs = function(hub)
 """)
 
+# the E8 (Gen 8): the hall is filled with A8 first, then every rack goes up
+sub("""    cache.node, cache.nodeTf = best or false, bestTf or 0
+  end
+  if not cache.node then return nil, 0, false end
+""", """    cache.node, cache.nodeTf = best or false, bestTf or 0
+    local second, secondTf
+    for id, row in pairs(BA.rows()) do
+      if id ~= best and row.Kind == "Case" and row.Form == "Server" and not row.Exclusive and BA.buyable(id) then
+        local tf = G.nodeTf(id)
+        if tf > 0 and (not second or tf > secondTf) then second, secondTf = id, tf end
+      end
+    end
+    cache.second, cache.secondTf = second, secondTf
+  end
+  if not cache.node then return nil, 0, false end
+  if G.laterNode(cache.node, cache.second) then return cache.second, cache.secondTf, (BA.row(cache.second) or {}).Liquid == true end
+""")
+sub("""-- the strongest node the shop sells the case and a card of now,""", """-- The strongest node, while the one below it, for the same lit rows, still fills the hall: it costs many times more for the
+-- same compute, so it waits until two bays are left
+function G.laterNode(id, second)
+  if BA.site ~= "Desert" or BA.help or not (BA.desert and BA.desert.fillFirst) then return false end
+  if second == nil then
+    local cache = designs()
+    if id ~= cache.node then return false end
+    second = cache.second
+  end
+  return second ~= nil and second ~= false and BA.fiberCase(id) and BA.fiberCase(second) and BA.desert.fillFirst()
+end
+-- the strongest node the shop sells the case and a card of now,""")
+sub("""function G.nextCase()
+  if G.serverPossible then
+""", """function G.nextCase()
+  if G.serverPossible then
+    local wanted = G.bestNode()
+    if wanted and G.laterNode((designs()).node) then return wanted end
+""")
+sub("""and not G.oldCase(caseId) and not (server and G.oldNode(caseId, W)) then""", """and not G.oldCase(caseId) and not (server and (G.oldNode(caseId, W) or G.laterNode(caseId))) then""")
+sub("""      if machine and racks and not G.oldNode(class.case, W) then
+""", """      if machine and racks and not G.oldNode(class.case, W) and not G.laterNode(class.case) then
+""")
+sub("""    if open and kind == "GenB" and D.nextRoom() then open = false end
+""", """    if open and kind == "GenB" and (D.nextRoom() or (not every and D.fillFirst())) then open = false end
+""")
+
 COMMIT_URL = f"https://raw.githubusercontent.com/Mrzaytoon/based-hub/{COMMIT}/BasedHub.lua"
 FROM, TO = "do -- buildai.lua\n", "do -- glorybound.lua\n"
 version = hashlib.sha256(repr(edits).encode()).hexdigest()[:8]

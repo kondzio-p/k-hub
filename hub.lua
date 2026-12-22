@@ -794,12 +794,44 @@ local function always()
     if Config.get("hub.fps") > 0 then cap(Config.get("hub.fps")) end
     Config.on("hub.fps", cap)
   end
+  -- the hub starts again in the server a teleport leads to (the first tries there may find no network)
   local queued = false
-  Config.on("hub.follow", function(on)
-    if not on or queued or type(queue_on_teleport) ~= "function" then return end
-    queued = true
-    pcall(queue_on_teleport, string.format('loadstring(game:HttpGet("%s"))()', options.loader or ""))
-  end, true)
+  local function follow()
+    if queued or type(queue_on_teleport) ~= "function" then return end
+    queued = pcall(queue_on_teleport, string.format([[if not game:IsLoaded() then game.Loaded:Wait() end
+for _ = 1, 30 do
+  local ok, text = pcall(function() return game:HttpGet("%s") end)
+  local run = ok and #text > 500 and loadstring(text)
+  if run then return run() end
+  task.wait(5)
+end]], options.loader or ""))
+  end
+  Config.on("hub.follow", function(on) if on then follow() end end, true)
+  -- The connection lost (the engine's own error window, codes 256 to 511): back into the game, again and again until it
+  -- works. Not where someone meant it: the account in use on another device (264, 273), taken for a cheat (268), or a kick (267)
+  -- that speaks of a ban.
+  local LEAVE = { [264] = true, [268] = true, [273] = true }
+  local lost, tries, nextTry
+  Motion.every(function()
+    if not lost then
+      if not Config.get("hub.rejoin") then return end
+      local ok, code = pcall(function() return S.GuiService:GetErrorCode().Value end)
+      if not ok or type(code) ~= "number" or code < 256 or code > 511 or LEAVE[code] then return end
+      if code == 267 then
+        local read, text = pcall(function() return S.GuiService:GetErrorMessage() end)
+        text = string.lower(read and tostring(text) or "")
+        for _, word in ipairs({ "ban", "exploit", "cheat", "suspicious" }) do if string.find(text, word, 1, true) then return end end
+      end
+      lost, tries, nextTry = code, 0, os.clock() + 8
+      Window.toast({ title = "Connection lost", text = "Joining the game again." })
+      Config.flush()
+    end
+    if os.clock() < nextTry or not Config.get("hub.rejoin") then return end
+    tries += 1
+    nextTry = os.clock() + math.min(20 * tries, 120)
+    follow()
+    pcall(function() S.TeleportService:Teleport(game.PlaceId, B.LP) end)
+  end, 1, "rejoin")
   pcall(function() B.connect(B.LP.OnTeleport, Config.flush, "teleport") end)
 end
 local function settingsPage()
@@ -819,6 +851,7 @@ local function settingsPage()
   end })
   local run = page:section({ title = "Running" })
   run:toggle({ id = "hub.antiAfk", label = "Stay in the game", desc = "Stops the kick after 20 minutes without a click." })
+  run:toggle({ id = "hub.rejoin", label = "Come back after a disconnect", desc = type(queue_on_teleport) == "function" and "Joins the game again and goes on. Not after a ban." or "Joins again, but this executor cannot start K-Hub there: put the line in its autoexecute." })
   if type(setfpscap) == "function" then run:slider({ id = "hub.fps", label = "Frame limit", desc = "0: none.", min = 0, max = 240, step = 5 }) end
   if type(queue_on_teleport) == "function" then run:toggle({ id = "hub.follow", label = "Start again after a teleport", desc = "When the game sends you to another server." }) end
   local other = page:section({ title = "Another game" })
@@ -856,6 +889,7 @@ local function boot()
   Config.define("hub.start", true)
   Config.define("hub.mini", true)
   Config.define("hub.antiAfk", true)
+  Config.define("hub.rejoin", true)
   Config.define("hub.fps", 0)
   Config.define("hub.follow", false)
   Config.define("hub.at", { x = 0.5, y = 0.5 })
