@@ -1,0 +1,1892 @@
+-- khub edits
+-- Made by tools/patch.py. Do not edit by hand.
+return {
+  version = "a5818b54",
+  source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
+  from = [====[
+do -- buildai.lua
+]====],
+  to = [====[
+do -- glorybound.lua
+]====],
+  head = [====[
+-- khub part a5818b54
+local B = ...
+]====],
+  size = 469260,
+  edits = {
+    { [====[
+local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
+]====],
+[====[
+-- ---------------------------------------------------------------- the site worked (local build, 2026-12-22)
+-- A save past the big warehouse owns two buildings: the street lot (workspace.Street.Lots) and the desert hall
+-- (workspace.Desert.Lots). One is worked at a time: BA.lot() is that one's lot and BA.tier() its premises, so every part
+-- (building, wiring, racks, coolant, breakers) works there as it does anywhere else. Nothing here is proven on the live game.
+BA.site = "Street"
+BA.siteAt = 0
+BA.siteBad = {}
+BA.delivery = { state = "unknown" }
+function BA.ownLot(site)
+  local folder = workspace:FindFirstChild(site)
+  local lots = folder and folder:FindFirstChild("Lots")
+  for _, lot in ipairs(lots and lots:GetChildren() or {}) do
+    if lot:GetAttribute("OwnerUserId") == B.LP.UserId then return lot end
+  end
+  return nil
+end
+-- The same while the player is at the other building: the game takes the owner's mark off then and leaves OwnerAway. That
+-- lot is packed away: it can be walked to, not worked, until the game has it unpacked (SiteLive names the one that is out).
+function BA.landOf(site)
+  local lot = BA.ownLot(site)
+  if lot then return lot end
+  local folder = workspace:FindFirstChild(site)
+  local lots = folder and folder:FindFirstChild("Lots")
+  for _, one in ipairs(lots and lots:GetChildren() or {}) do
+    if tostring(one:GetAttribute("OwnerAway")) == tostring(B.LP.UserId) then return one end
+  end
+  return nil
+end
+-- Waits until the game has this building unpacked: its things are there and no more of them come. Worked sooner, what is not
+-- there yet would be taken for missing and bought again. False when the game does not switch.
+function BA.unpacked(site)
+  if type(B.LP:GetAttribute("SiteLive")) ~= "string" then return true end
+  local started, told = os.clock(), nil
+  BA.trace = {}
+  local function trace()
+    local root = B.root()
+    local at = root and root.Position
+    local text = string.format("live %s, away %s, lot %s, body %s", tostring(B.LP:GetAttribute("SiteLive")), tostring(B.LP:GetAttribute("SiteAwayIds")),
+      BA.ownLot(site) and "out" or "packed", at and string.format("%d %d %d", math.floor(at.X), math.floor(at.Y), math.floor(at.Z)) or "none")
+    if text ~= told and #BA.trace < 30 then
+      told = text
+      BA.trace[#BA.trace + 1] = string.format("%s %ds: %s", site, math.floor(os.clock() - started), text)
+    end
+  end
+  -- (what the game says of the switch, for the report)
+  local net, connection = BA.net and BA.net(), nil
+  pcall(function()
+    connection = net:FindFirstChild("RE/SiteEvent").OnClientEvent:Connect(function(...)
+      local parts = {}
+      for index = 1, select("#", ...) do
+        local value = select(index, ...)
+        if type(value) == "table" then
+          for key, item in pairs(value) do parts[#parts + 1] = tostring(key) .. "=" .. tostring(item) end
+        else parts[#parts + 1] = tostring(value) end
+      end
+      if #BA.trace < 60 then BA.trace[#BA.trace + 1] = "said: " .. string.sub(table.concat(parts, ", "), 1, 200) end
+    end)
+  end)
+  -- (a full building of 60 racks takes its time)
+  local out = true
+  while not (B.LP:GetAttribute("SiteLive") == site and BA.ownLot(site)) do
+    trace()
+    if os.clock() - started > 60 or not B.alive then out = false break end
+    task.wait(0.25)
+  end
+  trace()
+  if connection then pcall(function() connection:Disconnect() end) end
+  if not out then return false end
+  local last, still = -1, os.clock()
+  started = os.clock()
+  while B.alive and os.clock() - started < 20 do
+    local lot, count = BA.ownLot(site), 0
+    for _, name in ipairs({ "Objects", "Cables" }) do
+      local folder = lot and lot:FindFirstChild(name)
+      if folder then count += #folder:GetChildren() end
+    end
+    if count ~= last then last, still = count, os.clock() end
+    if os.clock() - still >= 3 then break end
+    task.wait(0.25)
+  end
+  return true
+end
+-- orders made for a building, not landed yet
+function BA.ordersFor(site)
+  local count = 0
+  for _, order in pairs(BA.orders()) do
+    if type(order) == "table" and order.Site == site then count += 1 end
+  end
+  return count
+end
+-- A visit to the warehouse from the hall ("a visit"): the hall has had nothing to do for three minutes, or orders made at the
+-- warehouse wait there and hold up places in the order list. Once an hour at most, and not while the electrician works.
+BA.VISIT = { every = 3600, idle = 180, first = 600, most = 900, retry = 600, buying = 600, left = 30 }
+function BA.visitWanted(now)
+  local V = BA.VISIT
+  if (BA.O or {}).siteVisit ~= true or BA.siteAt == 0 then return false end
+  -- (one that failed is tried again after ten minutes, three times in all)
+  local wait = BA.visitFailed and BA.visitFailed < 3 and V.retry or V.every
+  if BA.visitAt and now - BA.visitAt < wait then return false end
+  local job = B.LP:GetAttribute("ContractorJob")
+  if type(job) == "string" and job ~= "" then return false end
+  local idle = BA.idleSince and now - BA.idleSince or 0
+  return idle > V.idle or (BA.ordersFor("Street") > 0 and now - BA.siteAt > V.first)
+end
+function BA.visitOver(now)
+  local V = BA.VISIT
+  local here, idle = now - BA.siteAt, BA.idleSince and now - BA.idleSince or 0
+  return here > V.most or (idle > V.left and BA.ordersFor("Street") == 0)
+end
+-- A node that takes fiber, or its ready-built one, runs in the hall alone: at the warehouse it is not for sale to the farm.
+function BA.fiberThing(id)
+  local staff = BA.bal("Staff")
+  for _, kind in pairs(staff and type(staff.Kinds) == "table" and staff.Kinds or {}) do
+    if kind.Fiber == true and id ~= nil and (kind.Chassis == id or (type(kind.PerNode) == "table" and string.sub(tostring(id), 1, 4) == "Node" and kind.PerNode[id] ~= nil)) then return true end
+  end
+  return false
+end
+function BA.streetTier()
+  local data = BA.data()
+  return data and type(data.Premises) == "table" and data.Premises.Tier or "Garage"
+end
+-- Stands the body in a lot, on its floor. True, or false and why. The body goes back when there is no floor to stand on.
+function BA.arrive(lot)
+  local root = B.root()
+  if not root then return false, "no body" end
+  local home = root.CFrame
+  local function place()
+    local building = lot:FindFirstChild("Building")
+    for _, name in ipairs({ "OwnerSpawn", "Spawn", "MoveIn", "DeliveryPad", "Origin" }) do
+      local part = (building and building:FindFirstChild(name)) or lot:FindFirstChild(name)
+      if part and part:IsA("BasePart") then return part.Position end
+    end
+    local ok, pivot = pcall(function() return lot:GetPivot().Position end)
+    return ok and pivot or nil
+  end
+  local at = place()
+  if not at then return false, "its place on the map is not known yet" end
+  pcall(function() B.LP:RequestStreamAroundAsync(at, 8) end)
+  local params = RaycastParams.new()
+  params.FilterType = Enum.RaycastFilterType.Exclude
+  params.FilterDescendantsInstances = { B.LP.Character }
+  local started, hit = os.clock(), nil
+  repeat
+    at = place() or at
+    hit = workspace:Raycast(at + Vector3.new(0, 4, 0), Vector3.new(0, -40, 0), params)
+    if not hit then task.wait(0.25) end
+  until hit or os.clock() - started > 8 or not B.alive
+  if not hit then return false, "it did not load" end
+  root = B.root()
+  if not root then return false, "no body" end
+  local stand = hit.Position + Vector3.new(0, 3, 0)
+  root.AssemblyLinearVelocity = Vector3.zero
+  root.CFrame = CFrame.new(stand)
+  task.wait(0.8)
+  root = B.root()
+  if not root then return false, "no body" end
+  if (root.Position - stand).Magnitude > 40 then return false, "the game put you back" end
+  if root.Position.Y < stand.Y - 15 then
+    root.CFrame = home
+    return false, "there was no floor"
+  end
+  -- (its bays and wiring stream in around the body)
+  started = os.clock()
+  while B.alive and os.clock() - started < 6 do
+    local building = lot:FindFirstChild("Building")
+    if building and building:FindFirstChild("Origin") then break end
+    task.wait(0.25)
+  end
+  return true
+end
+-- What was worked out for the other building is forgotten: bay names and circuit numbers repeat between the two.
+function BA.forgetSite()
+  BA.lotModel, BA.W = nil, nil
+  table.clear(BA.tries)
+  local G, K, R = BA.rigs, BA.racks, BA.runner
+  if G then
+    G.newCache, G.heatBlocked, G.roomBlocked, G.bayBlocked, G.needSpot = nil, nil, nil, nil, nil
+    G.frameAhead, G.plan, G.best, G.hold = nil, nil, nil, nil
+    G.limits = {}
+  end
+  if K then
+    for _, name in ipairs({ "short", "bayBad", "idleSince" }) do
+      if type(K[name]) == "table" then table.clear(K[name]) end
+    end
+    K.limit = nil
+  end
+  if R then
+    if type(R.waiting) == "table" then table.clear(R.waiting) end
+    table.clear(R.trips)
+    R.blockedCircuit, R.shedUid = nil, nil
+  end
+end
+-- Which building is wanted now, and why.
+function BA.siteWanted()
+  local O = BA.O or {}
+  local mode = O.site or "hall"
+  if BA.mateId or mode == "street" then return "Street", "set" end
+  local D = BA.desert
+  if not (D and D.hallBuilt() and BA.landOf("Desert")) then return "Street", "no hall" end
+  if not BA.landOf("Street") then return "Desert", "only one" end
+  local now = os.clock()
+  -- (a glitch this building has no cure for is in the other one)
+  local glitch = B.LP:GetAttribute("Glitch")
+  if type(glitch) == "string" and glitch ~= "" then
+    BA.siteGlitch = BA.siteGlitch or now
+    if now - math.max(BA.siteGlitch, BA.siteAt) > 12 then return BA.site == "Desert" and "Street" or "Desert", "a glitch" end
+    return BA.site, "a glitch"
+  end
+  BA.siteGlitch = nil
+  if mode ~= "both" then
+    if BA.site == "Street" and BA.visit then
+      if BA.visitOver(now) then return "Desert", "the visit is over" end
+      return "Street", "a visit"
+    end
+    if BA.site == "Desert" and BA.visitWanted(now) then return "Street", "a visit" end
+    return "Desert", "set"
+  end
+  local here = now - BA.siteAt
+  local idle = BA.idleSince and now - BA.idleSince or 0
+  if BA.siteAt == 0 then return "Desert", "first" end
+  if here > (O.siteMinutes or 5) * 60 or (here > 45 and idle > 20) then return BA.site == "Desert" and "Street" or "Desert", "its turn" end
+  return BA.site, "its turn"
+end
+-- Between two jobs: goes to the building wanted. True when it moved.
+function BA.chooseSite()
+  if not (BA.data() and B.root()) then return false end
+  -- (never with something in the hands, nor while a trial delivery is awaited)
+  if BA.W and #BA.W.held > 0 then return false end
+  if BA.delivery.state == "testing" and not BA.mateId then return false end
+  local wanted, why = BA.siteWanted()
+  if wanted == BA.site then return false end
+  local now = os.clock()
+  if now < (BA.siteBad[wanted] or 0) then return false end
+  if BA.mateId then
+    BA.site, BA.siteAt = "Street", now
+    BA.forgetSite()
+    return true
+  end
+  local lot, left = BA.landOf(wanted), BA.landOf(BA.site)
+  if not lot then return false end
+  -- (what was found at the warehouse, for the report)
+  if BA.visit and wanted == "Desert" and type(writefile) == "function" then
+    local fine, text = pcall(BA.siteReport)
+    B.identity()
+    if fine then pcall(writefile, "KHub/street_report.txt", text) end
+  end
+  if why == "a visit" then BA.visitAt = now end
+  local ok, problem = BA.arrive(lot)
+  if ok and not BA.unpacked(wanted) then
+    ok, problem = false, "the game did not switch to it"
+    BA.traceFailed = BA.trace
+    if why == "a visit" then BA.visitFailed = (BA.visitFailed or 0) + 1 end
+    if left then BA.arrive(left) BA.unpacked(BA.site) end
+  end
+  local name = wanted == "Desert" and "desert hall" or "warehouse"
+  if not ok then
+    BA.siteBad[wanted] = os.clock() + 60
+    BA.siteProblem = string.format("Could not get to the %s: %s", name, tostring(problem))
+    BA.note(BA.siteProblem .. ". Trying again in a minute.")
+    return false
+  end
+  BA.siteProblem = nil
+  BA.visit = why == "a visit"
+  if BA.visit then BA.visitFailed = nil end
+  BA.site, BA.siteAt, BA.idleSince = wanted, os.clock(), nil
+  BA.forgetSite()
+  BA.note(string.format("Working the %s now%s.", name, (why == "a glitch" or why == "a visit") and " (" .. why .. ")" or ""))
+  return true
+end
+
+-- ---------------------------------------------------------------- where orders land
+-- Whether the shop delivers to the hall is not known from outside. So before anything dear is ordered from there, one
+-- cheap lead is, and nothing else until that lead is seen in the hall. If it does not come, buying stays off in the hall.
+BA.PROBES = { "PatchNet", "PatchPower", "NetLead" }
+function BA.deliveryHold()
+  -- (a visit near its end orders nothing that would be left behind)
+  if BA.visit and BA.site == "Street" and os.clock() - BA.siteAt > BA.VISIT.buying then return true end
+  return BA.site == "Desert" and not BA.mateId and BA.delivery.state ~= "here"
+end
+function BA.probeSeen(W, id)
+  local out = {}
+  for _, cable in ipairs(W.cables) do
+    if cable.id == id and cable.uid and not cable.device and not cable.fixed then
+      local loose = true
+      for _, plug in ipairs(cable.ends) do
+        if plug.state == "Plugged" then loose = false end
+      end
+      if loose then out[cable.uid] = true end
+    end
+  end
+  for _, list in ipairs({ W.leadBoxes, W.boxes }) do
+    for _, box in ipairs(list) do
+      if box.contains == id then out[box.uid] = true end
+    end
+  end
+  return out
+end
+function BA.probeJob(W)
+  local P = BA.delivery
+  if BA.site ~= "Desert" or BA.mateId then return nil end
+  if P.state == "testing" then
+    for uid in pairs(BA.probeSeen(W, P.id)) do
+      if not P.before[uid] then
+        P.state = "here"
+        BA.note("Orders land in the desert hall: buying is on there.")
+        return nil
+      end
+    end
+    if os.clock() - P.at > 150 then
+      P.state = "elsewhere"
+      BA.note("The trial order did not land in the hall: buying is off there.")
+      BA.toast("The desert", "Orders do not land in the hall. Buying is off there.", "map", "warn")
+    end
+    return nil
+  end
+  local G = BA.rigs
+  if P.state ~= "unknown" or not (G and G.O and G.O.buy) or os.clock() < (P.wait or 0) then return nil end
+  for _, id in ipairs(BA.PROBES) do
+    if BA.buyable(id) and BA.cash() >= BA.price(id) and not BA.coming()[id] then
+      return { score = 48, name = "Order one " .. BA.name(id) .. " to see where it lands", run = function()
+        P.id, P.before = id, BA.probeSeen(BA.scan(), id)
+        local ok, value, text = BA.call("ShopIntent", "Buy", id, 1, nil)
+        if ok then
+          P.state, P.at = "testing", os.clock()
+          BA.spent = (BA.spent or 0) + BA.price(id)
+        else
+          P.wait = os.clock() + 30
+          BA.note("Trial order refused: " .. tostring(text or value) .. ".")
+        end
+      end }
+    end
+  end
+  return nil
+end
+
+-- ---------------------------------------------------------------- the report
+-- What the hub needs to know of the hall, as text: the save's desert part, the ports, bays and taps, the refusals. The
+-- player's own name and id are left out of it, and nothing is sent anywhere: it is one file in the executor's workspace.
+function BA.siteReport()
+  local out = {}
+  local function add(text) out[#out + 1] = text end
+  local function dump(value, depth, seen)
+    local kind = type(value)
+    if kind ~= "table" then return kind == "string" and string.format("%q", value) or tostring(value) end
+    if depth <= 0 or seen[value] then return "{...}" end
+    seen[value] = true
+    local parts, count = {}, 0
+    for key, item in pairs(value) do
+      count += 1
+      if count > 80 then parts[#parts + 1] = "..." break end
+      parts[#parts + 1] = "[" .. tostring(key) .. "]=" .. dump(item, depth - 1, seen)
+    end
+    seen[value] = nil
+    return "{" .. table.concat(parts, ", ") .. "}"
+  end
+  local function attributes(item)
+    local parts = {}
+    for key, value in pairs(item:GetAttributes()) do
+      local text = tostring(value)
+      parts[#parts + 1] = key .. "=" .. string.sub(text, 1, 80)
+    end
+    table.sort(parts)
+    return table.concat(parts, "; ")
+  end
+  local function children(item)
+    local names = {}
+    for _, child in ipairs(item and item:GetChildren() or {}) do names[#names + 1] = child.Name end
+    table.sort(names)
+    return table.concat(names, ", ")
+  end
+  add("K-Hub, game version " .. tostring(game.PlaceVersion) .. ", written for " .. tostring(BA.VERSION))
+  add("site " .. BA.site .. ", delivery " .. BA.delivery.state .. ", problem " .. tostring(BA.siteProblem) .. ", gen " .. BA.gen())
+  local street = BA.landOf("Street")
+  add("street land " .. (BA.ownLot("Street") and "out" or street and "packed away" or "none") .. ", live " .. tostring(B.LP:GetAttribute("SiteLive")) .. ", visit " .. tostring(BA.visitAt and math.floor(os.clock() - BA.visitAt) .. "s ago"))
+  for _, text in ipairs(BA.traceFailed or BA.trace or {}) do add("travel " .. text) end
+  local panel = BA.W and BA.W.panel
+  if panel then add("panel " .. attributes(panel)) end
+  add("refusals " .. dump(BA.reasons, 2, {}))
+  -- (what is on its way, what lies about, what the farm wants next)
+  add("k-hub " .. tostring(B.VERSION or "?") .. ", clock " .. math.floor(os.clock()))
+  for _, order in pairs(BA.orders()) do add("order " .. dump(order, 3, {}) .. (type(order) == "table" and BA.orderLate(order) and " LATE" or "")) end
+  local W, G = BA.W, BA.rigs
+  if W then
+    for name, list in pairs({ loose = W.loose, box = W.boxes, empty = W.empties, pack = W.packs, leadbox = W.leadBoxes, deck = W.decks, held = W.held }) do
+      for index, entry in ipairs(list) do
+        if index > 25 then break end
+        local on = (W.covered or {})[entry.uid]
+        add(string.format("lying %s: %s %s contains %s x%s items %s%s%s", name, tostring(entry.id), tostring(entry.state), tostring(entry.contains), tostring(entry.count), tostring(entry.items),
+          on and ", covered by " .. tostring(on.id) or "", entry.enclosed and ", enclosed" or ""))
+      end
+    end
+    for _, rack in ipairs(W.racks or {}) do
+      local nodes = {}
+      for rail, node in pairs(rack.rails or {}) do nodes[#nodes + 1] = rail .. ":" .. tostring(node.id) .. (node.running and "" or "(" .. tostring(node.need) .. ")") end
+      add("rack " .. tostring(rack.bay) .. " " .. tostring(rack.id) .. " " .. table.concat(nodes, " "))
+    end
+    for _, machine in ipairs(W.machines or {}) do
+      if not machine.racked then add("machine " .. tostring(machine.id) .. " " .. tostring(machine.state) .. " need " .. tostring(machine.need)) end
+    end
+  end
+  if G then
+    add("limits " .. dump(G.limits or {}, 2, {}) .. ", plan " .. tostring(G.plan and G.plan.label) .. ", best " .. tostring(G.best and G.best.label) .. " cost " .. tostring(G.best and G.best.cost) .. ", hold " .. tostring(G.hold)
+      .. ", cash " .. tostring(BA.cash()))
+  end
+  for _, name in ipairs({ "StaffOrders", "StaffBays" }) do add(name .. " " .. tostring(B.LP:GetAttribute(name))) end
+  local fine, view = pcall(BA.overview)
+  add("status " .. (fine and dump(view, 4, {}) or tostring(view)))
+  add("last want error " .. tostring(BA.wantError))
+  local data = BA.data() or {}
+  add("handbuilt " .. dump(data.HandBuilt or {}, 2, {}))
+  add("desert save " .. dump(type(data.Sites) == "table" and data.Sites.Desert or {}, 5, {}))
+  add("player attributes " .. attributes(B.LP))
+  local lot = BA.ownLot("Desert")
+  if lot then
+    add("lot attributes " .. attributes(lot))
+    add("lot children " .. children(lot))
+    local building = lot:FindFirstChild("Building")
+    add("building children " .. children(building))
+    local bays = building and building:FindFirstChild("RackBays")
+    for index, bay in ipairs(bays and bays:GetChildren() or {}) do
+      if index > 12 then break end
+      add("bay " .. bay.Name .. ": " .. attributes(bay))
+    end
+    local counts, sample = {}, {}
+    for _, item in ipairs(lot:GetDescendants()) do
+      local portType = item:IsA("Attachment") and item:GetAttribute("PortType")
+      if portType then
+        local owner = item.Parent
+        while owner and owner ~= lot and not (owner:GetAttribute("HostKind") or owner:GetAttribute("Bay")) do owner = owner.Parent end
+        local host = owner and owner ~= lot and (tostring(owner:GetAttribute("HostKind")) .. "/" .. tostring(owner:GetAttribute("Kind"))) or "none"
+        local key = table.concat({ tostring(portType), tostring(item:GetAttribute("PortRole")), host }, " ")
+        counts[key] = (counts[key] or 0) + 1
+        sample[key] = sample[key] or (item:GetFullName() .. " | " .. (owner and owner ~= lot and attributes(owner) or ""))
+      end
+    end
+    for key, count in pairs(counts) do add("port " .. key .. " x" .. count .. ": " .. sample[key]) end
+    local seen = {}
+    for _, model in ipairs(lot:FindFirstChild("Objects") and lot.Objects:GetChildren() or {}) do
+      local id = tostring(model:GetAttribute("PartId"))
+      if not seen[id] then
+        seen[id] = true
+        add("object " .. id .. ": " .. attributes(model))
+      end
+    end
+  else
+    add("no desert lot of yours found; Desert holds: " .. children(workspace:FindFirstChild("Desert")))
+  end
+  add("remotes " .. children(BA.net()))
+  local shared = S.ReplicatedStorage:FindFirstChild("Shared")
+  add("shared core " .. children(shared and shared:FindFirstChild("Core")))
+  for _, name in ipairs({ "Sites", "Racks", "Staff", "Cables" }) do add("balance " .. name .. " " .. dump(BA.bal(name) or {}, 5, {})) end
+  for _, entry in ipairs(BA.log) do add("log " .. entry.text) end
+  local text = table.concat(out, "\n")
+  local function hide(word, with)
+    if type(word) == "string" and #word > 2 then
+      text = string.gsub(text, (string.gsub(word, "%p", "%%%0")), with)
+    end
+  end
+  hide(tostring(B.LP.UserId), "ME")
+  hide(B.LP.Name, "ME")
+  hide(B.LP.DisplayName, "ME")
+  for _, player in ipairs(S.Players:GetPlayers()) do
+    if player ~= B.LP then
+      hide(tostring(player.UserId), "OTHER")
+      hide(player.Name, "OTHER")
+      hide(player.DisplayName, "OTHER")
+    end
+  end
+  return text
+end
+
+-- ---------------------------------------------------------------- fiber rows
+-- The strongest nodes (Corbel A8, E8) take a fiber lead, not a network one, and a row's fiber drops are dark until a fiber
+-- drum is laid along it. The rows done are the player's FiberRows attribute (seen live 2026-12-22, game version 826: "A", then "AB";
+-- while an A8 racked in B9 stayed at NoNetwork with its lead in at both ends).
+function BA.bayLit(bay)
+  if BA.site ~= "Desert" or BA.mateId then return true end
+  local row = type(bay) == "string" and string.match(bay, "^%a")
+  -- (one letter a row, run together: "AB")
+  return row ~= nil and string.find(tostring(B.LP:GetAttribute("FiberRows") or ""), row, 1, true) ~= nil
+end
+-- is this case (NodeGenA, NodeGenB: the technicians' kinds marked Fiber) one that needs a lit row
+function BA.fiberCase(id)
+  local staff = BA.bal("Staff")
+  for _, kind in pairs(staff and type(staff.Kinds) == "table" and staff.Kinds or {}) do
+    if kind.Fiber == true and kind.Chassis ~= nil and kind.Chassis == id then return true end
+  end
+  return false
+end
+-- a fiber node standing here without a rail
+function BA.fiberWaiting(W)
+  for _, machine in ipairs(W.machines) do
+    if machine.server and not machine.racked and BA.fiberCase(machine.id) then return true end
+  end
+  return false
+end
+-- the row whose fiber a node already racked waits for, or nil
+function BA.darkRow(W)
+  for _, machine in ipairs(W and W.machines or {}) do
+    if machine.racked and not machine.running and BA.fiberCase(machine.id) and not BA.bayLit(machine.bay) then return string.match(tostring(machine.bay), "^%a+") end
+  end
+  return nil
+end
+
+local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
+]====] },
+    { [====[
+  local data = BA.data()
+  return data and type(data.Premises) == "table" and data.Premises.Tier or "Garage"
+end
+-- ---------------------------------------------------------------- the site worked]====],
+[====[
+  if BA.site == "Desert" then return "DesertHall" end
+  return BA.streetTier()
+end
+-- ---------------------------------------------------------------- the site worked]====] },
+    { [====[
+  BA.lotModel = nil
+  local street = workspace:FindFirstChild("Street")
+  local lots = street and street:FindFirstChild("Lots")
+  for _, lot in ipairs(lots and lots:GetChildren() or {}) do
+    if lot:GetAttribute("OwnerUserId") == B.LP.UserId then
+      BA.lotModel = lot
+      return lot
+    end
+  end
+  return nil
+end]====],
+[====[
+  BA.lotModel = BA.ownLot(BA.site)
+  return BA.lotModel
+end]====] },
+    { [====[
+  if not help then return true end
+  if action == "Sell"]====],
+[====[
+  if not help then return action ~= "Order" or not BA.deliveryHold() end
+  if action == "Sell"]====] },
+    { [====[
+  if help and not BA.may("Order") then return false, "Off:Order", "Orders are off on this lot", 0 end
+]====],
+[====[
+  if help and not BA.may("Order") then return false, "Off:Order", "Orders are off on this lot", 0 end
+  if BA.deliveryHold() then return false, "Stopped", "orders are not known to land in the hall", 0 end
+]====] },
+    { [====[
+function BA.mayBuy(id, count)
+]====],
+[====[
+function BA.mayBuy(id, count)
+  if BA.deliveryHold() then return false end
+]====] },
+    { [====[
+  while B.alive do
+    if BA.started and BA.ready() and not BA.paused() then
+      local W = BA.scan()
+]====],
+[====[
+  while B.alive do
+    if BA.started and not BA.paused() then
+      local ok, moved = pcall(BA.chooseSite)
+      B.identity()
+      if not ok and BA.siteError ~= tostring(moved) then
+        BA.siteError = tostring(moved)
+        BA.note("Hiccup choosing the building: " .. BA.siteError)
+      end
+      if ok and moved then last = nil end
+    end
+    if BA.started and BA.ready() and not BA.paused() then
+      local W = BA.scan()
+]====] },
+    { [====[
+      if job then
+        BA.busy, BA.job = true, job.name
+]====],
+[====[
+      if job then
+        BA.idleSince = nil
+        BA.busy, BA.job = true, job.name
+]====] },
+    { [====[
+        BA.job = nil
+        task.wait(0.25)
+]====],
+[====[
+        BA.job = nil
+        BA.idleSince = BA.idleSince or os.clock()
+        task.wait(0.25)
+]====] },
+    { [====[
+BigWarehouse = "Big warehouse" }
+  return names]====],
+[====[
+BigWarehouse = "Big warehouse", DesertHall = "Desert hall" }
+  return names]====] },
+    { [====[
+  Config.define("buildai.settle", 0.12)
+]====],
+[====[
+  Config.define("buildai.settle", 0.12)
+  Config.define("buildai.site", "hall")
+  Config.define("buildai.siteMinutes", 5)
+  Config.define("buildai.siteVisit", true)
+]====] },
+    { [====[
+BA.O = Config.mirror({ yield = "buildai.yield",]====],
+[====[
+BA.O = Config.mirror({ site = "buildai.site", siteVisit = "buildai.siteVisit", siteMinutes = "buildai.siteMinutes", yield = "buildai.yield",]====] },
+    { [====[
+BA.tierIndex(BA.tier()) >= BA.tierIndex(land.NeedsPremises or "BigWarehouse")]====],
+[====[
+BA.tierIndex(BA.streetTier()) >= BA.tierIndex(land.NeedsPremises or "BigWarehouse")]====] },
+    { [====[
+function D.lot()
+  local folder = workspace:FindFirstChild("Desert")
+  local lots = folder and folder:FindFirstChild("Lots")
+  for _, lot in ipairs(lots and lots:GetChildren() or {}) do
+    if lot:GetAttribute("OwnerUserId") == B.LP.UserId then return lot end
+  end
+  return nil
+end]====],
+[====[
+function D.lot() return BA.ownLot("Desert") end
+-- a bay a technicians' rack was just ordered for: no rack of the hub's own goes there meanwhile
+function D.ordered5(bay)
+  if D.openOrders()[bay] then return true end
+  local at = D.ordered_[bay]
+  return at ~= nil and os.clock() - at < 300
+end
+-- is there a kind stronger than `kind` that only waits for its first node to be built by hand
+function D.strongerLocked(kind)
+  local staff = BA.bal("Staff")
+  local kinds = staff and staff.Kinds or {}
+  local data = BA.data()
+  local hand = data and type(data.HandBuilt) == "table" and data.HandBuilt or {}
+  local CLASS = { Datacenter = "RackNode", Liquid = "LiquidNode", GenA = "GenANode", GenB = "GenBNode" }
+  local least = kind and kinds[kind] and tonumber(kinds[kind].TF) or 0
+  for id, class in pairs(CLASS) do
+    local row = kinds[id]
+    if row and (tonumber(row.TF) or 0) > least and not hand[class] and not (id == "GenB" and BA.gen() < 8)
+      and BA.classes()[class] and BA.classBuyable(BA.classes()[class]) then return id end
+  end
+  return nil
+end]====] },
+    { [====[
+  if not O or BA.help then return nil end
+  local phases = D.phases()
+]====],
+[====[
+  if not O or BA.help then return nil end
+  local probe = BA.W and BA.W.lot and BA.probeJob(BA.W)
+  if probe then return probe end
+  local phases = D.phases()
+]====] },
+    { [====[
+    local kind = D.bestKind()
+    local price = kind and D.kindPrice(kind) or math.huge
+]====],
+[====[
+    local kind = D.bestKind()
+    local price = kind and D.kindPrice(kind) or math.huge
+    D.locked = D.strongerLocked(kind)
+    local kinds = BA.bal("Staff") and BA.bal("Staff").Kinds or {}
+    local needsFiber, keepLit = D.locked and kinds[D.locked].Fiber == true, false
+    -- (the last free bay is kept for the first node of a stronger kind, built by hand: it opens that kind to the technicians)
+    if D.locked then
+      local free = 0
+      for _, bay in ipairs(D.bays()) do
+        if bay.live and not bay.taken and not D.ordered5(bay.bay) and (not needsFiber or BA.bayLit(bay.bay)) then free += 1 end
+      end
+      if free <= 1 then
+        -- (a kind that needs fiber: only the lit rows are kept, the dark ones may still be filled)
+        if needsFiber then keepLit = true else kind = nil end
+      end
+    end
+]====] },
+    { [====[
+  local line = desert:note({ icon = "map", text = "" })
+]====],
+[====[
+  desert:segmented({ id = "buildai.site", label = "Work in", desc = "Hall: the warehouse for a glitch or a visit.", default = "hall",
+    options = { { "hall", "Hall" }, { "both", "Both" }, { "street", "Warehouse" } }, width = 232 })
+  desert:toggle({ id = "buildai.siteVisit", label = "Visit the warehouse", desc = "Hall idle, or orders waiting there: once an hour.", default = true })
+  desert:slider({ id = "buildai.siteMinutes", label = "Turn length", desc = "With Both: how long in each building.", min = 2, max = 30, step = 1, default = 5, suffix = " min" })
+  desert:button({ id = "buildai.siteRetry", label = "Try deliveries again", desc = "Orders one lead to see where it lands.", text = "Try", run = function()
+    if BA.delivery.state ~= "testing" then BA.delivery = { state = "unknown" } end
+    table.clear(BA.siteBad)
+  end })
+  desert:button({ id = "buildai.siteReport", label = "Save a report", desc = "Writes KHub/desert_report.txt.", text = "Save", run = function()
+    local ok, text = pcall(BA.siteReport)
+    B.identity()
+    local saved = ok and type(writefile) == "function" and pcall(writefile, "KHub/desert_report.txt", text)
+    Window.toast({ title = saved and "Report saved" or "No report", text = saved and "KHub/desert_report.txt" or string.sub(tostring(text), 1, 100),
+      icon = "map", tone = saved and "ok" or "warn", time = 5 })
+  end })
+  local line = desert:note({ icon = "map", text = "" })
+]====] },
+    { [====[
+      parts[#parts + 1] = string.format("The hall stands  ·  racks ordered %d", D.ordered)
+]====],
+[====[
+      parts[#parts + 1] = string.format("The hall stands  ·  racks ordered %d", D.ordered)
+      parts[#parts + 1] = "working the " .. (BA.site == "Desert" and "hall" or "warehouse")
+      local words = { unknown = "not tried", testing = "being tried", here = "land here", elsewhere = "do not land here, buying off" }
+      parts[#parts + 1] = "orders " .. words[BA.delivery.state]
+      if D.locked then parts[#parts + 1] = "first " .. D.locked .. " node by hand still to do" end
+      local dark = BA.darkRow(BA.W)
+      if dark then parts[#parts + 1] = "row " .. dark .. " has no fiber: lay a drum there" end
+      if BA.siteProblem then parts[#parts + 1] = BA.siteProblem end
+]====] },
+    { [====[
+    if kind == "GenB" and BA.gen() < 8 then open = false end
+    if open and (not best]====],
+[====[
+    if kind == "GenB" and BA.gen() < 8 then open = false end
+    if open and kind == "GenB" and D.nextRoom() then open = false end
+    if open and not every and D.weakKind(kind) then open = false end
+    if open and not every then
+      open = false
+      for _, bay in ipairs(D.bays()) do
+        if D.bayFits(bay, row) and (row.Fiber ~= true or BA.bayLit(bay.bay)) and not D.ordered5(bay.bay) then open = true break end
+      end
+    end
+    if every == kind then return open and true or false end
+    if open and (not best]====] },
+    { [====[
+function D.bestKind()
+]====],
+[====[
+function D.bestKind(every)
+]====] },
+    { [====[
+  return best
+end
+D.noKind = {}
+]====],
+[====[
+  if every then return false end
+  return best
+end
+function D.kindOpen(kind) return D.bestKind(kind) == true end
+D.noKind = {}
+]====] },
+    { [====[
+      for _, bay in ipairs(D.bays()) do
+        if bay.live and not bay.taken and not (D.ordered_[bay.bay] and os.clock() - D.ordered_[bay.bay] < 300) then
+]====],
+[====[
+      local fiber = kinds[kind] ~= nil and kinds[kind].Fiber == true
+      local list = D.bays()
+      if not fiber then
+        table.sort(list, function(a, b)
+          local la, lb = BA.bayLit(a.bay), BA.bayLit(b.bay)
+          if la ~= lb then return lb end
+          return a.bay < b.bay
+        end)
+      end
+      for _, bay in ipairs(list) do
+        local lit = BA.bayLit(bay.bay)
+        if D.bayFits(bay, kinds[kind]) and (lit or not fiber) and not (keepLit and lit) and not D.ordered5(bay.bay) then
+]====] },
+    { [====[
+    D.locked = D.strongerLocked(kind)
+    local kinds]====],
+[====[
+    D.locked = D.strongerLocked(kind)
+    D.full = D.freeBays() <= (D.locked and 1 or 0)
+    local kinds]====] },
+    { [====[
+  return nil
+end
+D.ordered_ = {}
+]====],
+[====[
+  return D.moreWork(O)
+end
+D.ordered_ = {}
+-- ---------------------------------------------------------------- the hall by itself (game version 826, read 2026-12-22)
+--   * Fiber: a closed drum box (FiberDrum, 250,000) is carried, never opened. FiberIntent("Start", box uid, row) at the
+--     row's head panel, then at its end panel ("Finish", box uid, row); ("Cancel") reels it back. Reach 10, leash 14.
+--   * The crew: StaffIntent("HireApplicant", "Technician:1"): the first applicant is always a plain one with no fee, and the
+--     next takes his place. Four technicians at most, 2M a minute each whether they work or not.
+--   * Upgrades: StaffIntent("Order", { Bay, Kind }) on a bay with a rack swaps its older nodes for that kind.
+--   * What the server says of all that is on the player: StaffHired, StaffUnlocked, StaffOrders, StaffBays (JSON).
+local function json(name)
+  local text = B.LP:GetAttribute(name)
+  if type(text) ~= "string" or text == "" then return {} end
+  local ok, value = pcall(function() return game:GetService("HttpService"):JSONDecode(text) end)
+  return ok and type(value) == "table" and value or {}
+end
+-- the technicians' open orders, by bay, and how many
+function D.openOrders()
+  local out, count = {}, 0
+  for _, order in ipairs(json("StaffOrders")) do
+    if type(order) == "table" and type(order.Bay) == "string" and order.State ~= "Done" then
+      out[order.Bay] = true
+      count += 1
+    end
+  end
+  return out, count
+end
+-- The technicians hold a bay from the moment it is ordered, for hours when the queue is long. While the farm buys and builds
+-- too, they get an order each and two more; every other bay is the farm's own to fill.
+function D.queueMost()
+  if Config.get("buildai.buy") ~= true or Config.get("buildai.racks") ~= true then return 22 end
+  return math.max(1, tonumber(B.LP:GetAttribute("StaffHired")) or 0) + 2
+end
+function D.queueOpen() return select(2, D.openOrders()) < D.queueMost() end
+-- a kind another open one, with no fiber either, makes four times the compute of: never set up (seen live 2026-12-22: seven N4 racks ordered in a
+-- new pod minutes before its liquid loop stood)
+function D.weakKind(kind)
+  local staff = BA.bal("Staff") or {}
+  local tf = tonumber(((staff.Kinds or {})[kind] or {}).TF) or 0
+  for _, other in ipairs(staff.KindOrder or {}) do
+    if other ~= kind and (staff.Kinds[other] or {}).Fiber ~= true and (tonumber(staff.Kinds[other] and staff.Kinds[other].TF) or 0) >= tf * 4 and D.kindOpen(other) then return true end
+  end
+  return false
+end
+-- an order no technician has started, past what they get: called off (its parts are refunded), its bay the farm's again
+function D.extraOrder()
+  local _, open = D.openOrders()
+  local list = json("StaffOrders")
+  local function untouched(order) return type(order) == "table" and order.State == "Waiting" and order.Id ~= nil and (tonumber(order.Work) or 0) == 0 end
+  for _, order in ipairs(list) do
+    if untouched(order) and type(order.Kind) == "string" and D.weakKind(order.Kind) then return order end
+  end
+  if open <= D.queueMost() + 1 then return nil end
+  for index = #list, 1, -1 do
+    local order = list[index]
+    if untouched(order) then return order end
+  end
+  return nil
+end
+-- An air-cooled rack (its nodes make an eighth of the best ones) at any time, or with the hall full a lit rack of old
+-- nodes: the farm sells it whole, to put the strongest ready-built nodes in its bay. One at a
+-- time, never one the technicians work on, never with a locked or exclusive part in it.
+function D.rackToSwap(W)
+  local G, K = BA.rigs, BA.racks
+  if not (G and K and G.O and G.O.sell and G.bestMode() and BA.may("Sell")) then return nil end
+  local best, bestTf, liquid = G.bestNode()
+  if not (best and liquid and BA.fiberCase(best)) then return nil end
+  local class
+  for _, entry in pairs(BA.classes()) do
+    if entry.case == best and entry.prebuilt and BA.buyable(entry.prebuilt) and BA.classBuyable(entry) then class = entry end
+  end
+  if not class or BA.price(class.prebuilt) * 4 > BA.cash() * 0.05 then return nil end
+  local full = D.full == true and K.waitingNodes(W, true) <= 0 and K.freeRails(W, true, true) <= 0 and K.railsNow(W, true, true) <= 0
+  local pick, pickTf
+  for _, rack in ipairs(W.racks) do
+    if rack.bolted and rack.bay and (not rack.liquid or (full and BA.bayLit(rack.bay))) and not D.ordered5(rack.bay) and not BA.locked(rack) and not (K.refused[rack.uid .. "/sell"] and os.clock() - K.refused[rack.uid .. "/sell"] < 600) then
+      local old, count, tf = true, 0, 0
+      for _, node in pairs(rack.rails) do
+        count += 1
+        tf += node.tf or 0
+        if BA.fiberCase(node.id) or G.nodeTf(node.id) * 2 > bestTf or BA.locked(node) then old = false end
+        for _, socket in ipairs(old and BA.sockets(BA.machineOf(node.model)) or {}) do
+          local part = socket.Part
+          if part and ((BA.row(part.Id) or {}).Exclusive or BA.locked(W.byUid[part.Uid])) then old = false end
+        end
+      end
+      if old and count == rack.railCount and (not pick or tf < pickTf) then pick, pickTf = rack, tf end
+    end
+  end
+  return pick
+end
+local function liquidKind(kind) return kind ~= nil and kind.Rack == "RackR4L" end
+function D.bayFits(bay, kind) return bay.live and not bay.taken and (bay.loop ~= false or not liquidKind(kind)) end
+-- the next pod wiring or liquid loop still to be ordered, the lowest pod first
+function D.nextRoom()
+  local left = {}
+  for _, entry in ipairs(BA.extra and BA.extra.jobs() or {}) do left[entry.id] = entry end
+  for pod = 1, 6 do
+    local entry = left["DesertPod" .. pod] or left["DesertLoop" .. pod]
+    if entry then return entry end
+  end
+  return nil
+end
+-- powered bays with coolant that hold no rack and wait for none
+function D.freeBays()
+  local count = 0
+  for _, bay in ipairs(D.bays()) do
+    if bay.live and bay.loop ~= false and not bay.taken and not D.ordered5(bay.bay) then count += 1 end
+  end
+  return count
+end
+-- is there nothing left for the technicians to put a rack in or make stronger, and few orders open: then the hall wants its
+-- next pod. (Not while the A8 still waits for its first node by hand: upgrades come before a pod.)
+function D.wantsRoom()
+  if not (D.O and D.O.technicians and BA.site == "Desert" and D.hallBuilt()) or D.full ~= true then return false end
+  if D.locked and D.locked ~= "GenB" then return false end
+  if D.O.upgrade and not (D.looked and D.upgrade == nil) then return false end
+  return select(2, D.openOrders()) <= 6
+end
+-- plenty of cash: a job that takes a tenth of it at most is ordered ahead, while the technicians still fill the pod before
+function D.roomAhead(entry)
+  return D.O ~= nil and D.O.technicians == true and BA.site == "Desert" and D.hallBuilt() and entry.price <= BA.cash() * 0.1
+end
+
+-- ---- fiber
+-- the dark row to lay next: the one a racked node waits for, else the first with a powered bay
+function D.rowToLay()
+  local dark = BA.darkRow(BA.W)
+  if dark then return dark end
+  local rows = {}
+  for _, bay in ipairs(D.bays()) do
+    if bay.live and not BA.bayLit(bay.bay) then rows[string.match(bay.bay, "^%a+")] = true end
+  end
+  local list = {}
+  for row in pairs(rows) do list[#list + 1] = row end
+  table.sort(list)
+  return list[1]
+end
+function D.drumBox(W)
+  for _, box in ipairs(W.boxes) do
+    if box.contains == "FiberDrum" and (box.state == "Loose" or box.state == "Held") and not box.enclosed and not W.covered[box.uid] then return box end
+  end
+  return nil
+end
+function D.rowParts(row)
+  local lot = D.lot()
+  local building = lot and lot:FindFirstChild("Building")
+  local runs = building and building:FindFirstChild("FiberRuns")
+  local model = runs and runs:FindFirstChild("Row" .. row)
+  local head, last = model and model:FindFirstChild("Head"), model and model:FindFirstChild("End")
+  head, last = head and head:FindFirstChild("HeadBox"), last and last:FindFirstChild("EndBox")
+  return head, last, model and model:FindFirstChild("Tray"), model
+end
+-- Lays a row's fiber with the drum in hand: clipped in at the head, walked down the gap under the tray, clipped in at the end.
+function D.layRow(box, row)
+  local head, last, tray, model = D.rowParts(row)
+  if not (head and last) then return false, "row " .. row .. " is not loaded" end
+  if not BA.take(box) then return false, "could not take the drum" end
+  local ok, why, text = BA.reach(head.Position, "FiberIntent", "Start", box.uid, row)
+  if not ok then
+    BA.putDown()
+    return false, text or why
+  end
+  local root = B.root()
+  if root then
+    -- (in short steps: the fiber is on a leash)
+    local from, to = head.Position, last.Position
+    local along = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+    local length = along.Magnitude
+    local way = along.Unit
+    local aside = Vector3.zero
+    if tray then
+      local off = Vector3.new(tray.Position.X - from.X, 0, tray.Position.Z - from.Z)
+      aside = off - way * off:Dot(way)
+    end
+    local y = root.Position.Y
+    for step = 1, math.max(1, math.ceil(length / 7)) do
+      if not (B.alive and root.Parent) then break end
+      local at = from + way * math.min(step * 7, length) + aside
+      root.AssemblyLinearVelocity = Vector3.zero
+      root.CFrame = CFrame.lookAt(Vector3.new(at.X, y, at.Z), Vector3.new(at.X + way.X, y, at.Z + way.Z))
+      task.wait(0.2)
+    end
+  end
+  ok, why, text = BA.reach(last.Position, "FiberIntent", "Finish", box.uid, row)
+  if not ok then
+    BA.call("FiberIntent", "Cancel")
+    BA.putDown()
+    return false, text or why
+  end
+  -- (an empty drum still in the hands is put down; the row says Laid when the server has it)
+  for _ = 1, 20 do
+    if model:GetAttribute("Laid") == true then break end
+    task.wait(0.1)
+  end
+  if BA.holding() then BA.putDown() end
+  return true
+end
+
+local function moreWork(O)
+  if not (D.hallBuilt() and BA.site == "Desert") or BA.mateId then return nil end
+  local W = BA.W
+  local spare = BA.cash() * (1 - (O.desertKeep or 10) / 100)
+  -- 1) fiber for a powered row that has none
+  if O.fiber and W and W.lot and due("lay", 3) then
+    local row = D.rowToLay()
+    local box = row and D.drumBox(W)
+    if box and D.rowParts(row) then
+      return { score = 46, name = "Lay fiber in row " .. row, run = function()
+        local ok, why = D.layRow(box, row)
+        if ok then
+          D.laid = (D.laid or 0) + 1
+          BA.note("Row " .. row .. " has its fiber.")
+          BA.toast("The desert", "Row " .. row .. " has its fiber.", "map", "ok")
+        else
+          D.refusal = "fiber, row " .. row .. ": " .. tostring(why)
+          BA.note("Fiber, row " .. row .. ": " .. tostring(why) .. ".")
+          D.wait.lay = os.clock() + 60
+        end
+      end }
+    end
+    if row and not box and not (BA.coming().FiberDrum) and BA.buyable("FiberDrum") and BA.price("FiberDrum") <= spare and not BA.deliveryHold() and BA.may("Order")
+      and Config.get("buildai.buy") == true and due("drum", 150) then
+      return { score = 31, name = "Buy a fiber drum", run = function()
+        local ok, why, text = BA.buy("FiberDrum", 1)
+        if ok then BA.note("Bought a fiber drum for row " .. row .. ".") else D.refusal = tostring(text or why) end
+      end }
+    end
+  end
+  local _, open = D.openOrders()
+  local extra = O.technicians and due("extra", 4) and D.extraOrder()
+  if extra then
+    return { score = 34, name = "Take bay " .. tostring(extra.Bay) .. " back from the technicians", run = function()
+      local ok, value, text = BA.call("StaffIntent", "Cancel", extra.Id)
+      if ok then
+        D.ordered_[extra.Bay] = nil
+        BA.note("Bay " .. tostring(extra.Bay) .. " is the farm's to build: the technicians' order called off, refunded.")
+      else
+        D.refusal = tostring(text or value)
+        D.wait.extra = os.clock() + 120
+      end
+    end }
+  end
+  local swap = O.upgrade and W and due("swap", 10) and D.rackToSwap(W)
+  if swap then
+    return { score = 24, name = "Sell the old rack in bay " .. swap.bay, run = function()
+      BA.racks.sellRack(W, swap, "its bay for the strongest nodes")
+      D.wait.swap = os.clock() + 45
+    end }
+  end
+  -- 2) technicians: another one while the orders pile up and the income carries the wage
+  if O.crew and B.LP:GetAttribute("StaffUnlocked") == true and due("hire", 15) then
+    local staff = BA.bal("Staff") or {}
+    local role = type(staff.Roles) == "table" and staff.Roles.Technician or {}
+    local hired = tonumber(B.LP:GetAttribute("StaffHired")) or 0
+    local wage = tonumber(type(staff.Wage) == "table" and staff.Wage.PerMinute) or math.huge
+    local income = tonumber(B.LP:GetAttribute("IncomePerMin")) or 0
+    if hired < (tonumber(role.Max) or 0) and (hired == 0 or open >= hired + 2) and wage * (hired + 1) <= income * 0.2 then
+      return { score = 32, name = "Hire a technician", run = function()
+        local ok, value, text = BA.call("StaffIntent", "HireApplicant", "Technician:1")
+        if ok then BA.note("Hired a technician: " .. (hired + 1) .. " now.")
+        else
+          D.refusal = tostring(text or value)
+          D.wait.hire = os.clock() + 120
+        end
+      end }
+    end
+  end
+  -- 3) no bay free: the weakest rack's nodes swapped for the strongest kind
+  if O.upgrade and O.technicians and due("upgrade", 6) then
+    D.upgrade, D.looked = nil, D.full ~= nil
+    local staff = BA.bal("Staff") or {}
+    local kinds = staff.Kinds or {}
+    if D.full and open < D.queueMost() then
+      local best
+      for _, id in ipairs(staff.KindOrder or {}) do
+        local kind = kinds[id]
+        if kind and tonumber(kind.Rank) and D.kindOpen(id) and (not best or kind.Rank > kinds[best].Rank) then best = id end
+      end
+      local kind = best and kinds[best]
+      local pick, pickRank, pickCount
+      for _, rack in ipairs(kind and json("StaffBays") or {}) do
+        -- (a rack with rails still free is the farm's to fill first)
+        if type(rack) == "table" and type(rack.Bay) == "string" and rack.Rack == kind.Rack and type(rack.Free) == "table" and #rack.Free == 0
+          and (not kind.Fiber or BA.bayLit(rack.Bay)) and not D.ordered5(rack.Bay) then
+          local low, count = nil, 0
+          for rail, node in pairs(type(rack.Nodes) == "table" and rack.Nodes or {}) do
+            local rank = kinds[node] and tonumber(kinds[node].Rank)
+            local kept = type(rack.Kept) == "table" and rack.Kept[rail]
+            if rank and rank < kind.Rank and (kept == nil or kept == "") then
+              count += 1
+              low = math.min(low or rank, rank)
+            end
+          end
+          if low and (not pick or low < pickRank) then pick, pickRank, pickCount = rack.Bay, low, count end
+        end
+      end
+      if pick then
+        D.upgrade = pick
+        local price = 0
+        for id, count in pairs(type(kind.PerNode) == "table" and kind.PerNode or {}) do price += BA.price(id) * (tonumber(count) or 1) * pickCount end
+        if price > 0 and price <= spare then
+          return { score = 29, name = "Upgrade bay " .. pick .. " to " .. best, run = function()
+            D.ordered_[pick] = os.clock()
+            local ok, value, text = BA.call("StaffIntent", "Order", { Bay = pick, Kind = best })
+            if ok then
+              D.ordered += 1
+              BA.note(string.format("Technicians: bay %s goes up to %s nodes.", pick, tostring(kind.NodeName or best)))
+            else
+              D.refusal = tostring(text or value)
+              D.wait.upgrade = os.clock() + 60
+            end
+          end }
+        end
+      end
+    end
+  end
+  return nil
+end
+D.moreWork = moreWork
+]====] },
+    { [====[
+  local defaults = { land = false, build = false, technicians = false,]====],
+[====[
+  local defaults = { fiber = false, crew = false, upgrade = false, land = false, build = false, technicians = false,]====] },
+    { [====[
+  for _, id in ipairs({ "land", "build", "technicians" }) do BA.full(id) end
+]====],
+[====[
+  for _, id in ipairs({ "land", "build", "technicians", "fiber", "crew", "upgrade" }) do BA.full(id) end
+  -- (came later: on once for a farm whose technicians are on)
+  Config.define("buildai.desertV3", false)
+  if Config.get("buildai.desertV3") ~= true then
+    if Config.get("buildai.technicians") == true then
+      for _, id in ipairs({ "fiber", "crew", "upgrade" }) do Config.set("buildai." .. id, true) end
+    end
+    Config.set("buildai.desertV3", true)
+  end
+]====] },
+    { [====[
+  desert:slider({ id = "buildai.crewMax",]====],
+[====[
+  -- (the report by itself every five minutes in the hall: a file in the executor's folder, sent nowhere)
+  Motion.every(function()
+    if BA.site ~= "Desert" or type(writefile) ~= "function" then return end
+    local ok, text = pcall(BA.siteReport)
+    B.identity()
+    if ok then pcall(writefile, "KHub/desert_report.txt", text) end
+  end, 1 / 300, "buildai.desertReport") -- (times a second)
+  desert:toggle({ id = "buildai.fiber", label = "Lay fiber", desc = "Buys drums and lays each powered row.", default = false })
+  desert:toggle({ id = "buildai.crew", label = "Hire technicians", desc = "Up to four, while orders pile up. 2M a minute each.", default = false })
+  desert:toggle({ id = "buildai.upgrade", label = "Upgrade racks", desc = "Hall full: older nodes swapped for the strongest.", default = false })
+  desert:slider({ id = "buildai.crewMax",]====] },
+    { [====[
+ArchitectIntent = { 3, 1 }, StaffIntent = { 3, 1 },]====],
+[====[
+ArchitectIntent = { 3, 1 }, FiberIntent = { 3, 1 }, StaffIntent = { 3, 1 },]====] },
+    { [====[
+      if box.state == "Loose" and not box.enclosed and not covered[box.uid] and not (refusedAt]====],
+[====[
+      if box.contains ~= "FiberDrum" and box.state == "Loose" and not box.enclosed and not covered[box.uid] and not (refusedAt]====] },
+    { [====[
+  X.savingFor = nil
+  if not O.jobsAlways then return nil end
+]====],
+[====[
+  -- (the hall is full of the strongest racks: its next pod, then that pod's loop)
+  local desert = BA.desert
+  local room = desert and desert.nextRoom()
+  local wanted = room and desert.wantsRoom()
+  if room and ready[room.id] and (wanted or desert.roomAhead(room)) then
+    if affordable(room) then return room end
+    X.savingFor = room
+    return nil
+  end
+  X.savingFor = nil
+  if not O.jobsAlways then return nil end
+]====] },
+    { [====[
+  local out = {}
+  for _, part in ipairs(folder and folder:GetChildren() or {}) do
+    local bay = part:GetAttribute("Bay")
+    if type(bay) == "string" then out[#out + 1] = { bay = bay,]====],
+[====[
+  local taps = building and building:FindFirstChild("CTaps")
+  local out = {}
+  for _, part in ipairs(folder and folder:GetChildren() or {}) do
+    local bay = part:GetAttribute("Bay")
+    local tap = type(bay) == "string" and taps and taps:FindFirstChild("CTap" .. bay)
+    if type(bay) == "string" then out[#out + 1] = { loop = not tap or tap:GetAttribute("Live") == true, bay = bay,]====] },
+    { [====[
+  local order = BA.tiers()
+  local index = BA.tierIndex(BA.tier())
+]====],
+[====[
+  if BA.site == "Desert" and not BA.help then return nil end
+  local order = BA.tiers()
+  local index = BA.tierIndex(BA.tier())
+]====] },
+    { [====[
+  local hall = BA.topPremises() == "DesertHall"
+]====],
+[====[
+  -- (worked one building at a time: the hall's jobs are ordered from the hall, unless only the warehouse is worked)
+  local hall = BA.topPremises() == "DesertHall" and (BA.site == "Desert" or (BA.O and BA.O.site == "street"))
+]====] },
+    { [====[
+function K.bayOk(name)
+]====],
+[====[
+function K.bayOk(name)
+  if BA.site == "Desert" and BA.desert and BA.desert.ordered5(name) then return false end
+]====] },
+    { [====[
+  if not (G and G.bestMode()) then return nil end
+  local best, _, liquid = G.bestNode()
+]====],
+[====[
+  if not (G and G.bestMode()) then return nil end
+  -- (never in the desert hall: a rack the technicians are still filling looks empty)
+  if BA.site == "Desert" and not BA.help then return nil end
+  local best, _, liquid = G.bestNode()
+]====] },
+    { [====[
+-- The pod whose liquid loop a liquid rack already bolted down waits for]====],
+[====[
+-- The ports of racks and nodes here that want a fiber lead, each with the free source it goes to: its own bay's, else the
+-- nearest in the lead's reach. Read from the port types alone (local build, 2026-12-22: not seen on the live game).
+function K.fiberJob(W)
+  local lead = BA.cable("FiberLead")
+  local kind = lead and lead.Type
+  if not kind or kind == "Net" or kind == "Power" or kind == "Power208" or kind == "Coolant" then return nil end
+  local length = tonumber(lead.Length) or 12
+  for _, sink in ipairs(W.ports) do
+    local entry = sink.type == kind and sink.role == "Sink" and W.byUid[sink.key]
+    local bay = entry and (entry.bolted or entry.racked) and entry.bay
+    local key = sink.key .. "/" .. sink.id
+    if bay and BA.bayLit(bay) and W.used[key] == nil and not refusedRecently(key, 30) then
+      local best, bestScore
+      for _, port in ipairs(W.ports) do
+        if port.type == kind and port.role == "Source" and port.key ~= sink.key and port.owner:GetAttribute("Lit") ~= false and W.used[port.key .. "/" .. port.id] == nil then
+          local distance = (port.attachment.WorldPosition - sink.attachment.WorldPosition).Magnitude
+          local score = distance - (port.owner:GetAttribute("Bay") == bay and 1000 or 0)
+          if distance <= length - 0.5 and (not best or score < bestScore) then best, bestScore = port, score end
+        end
+      end
+      if best then return sink, best, bay, key end
+    end
+  end
+  return nil
+end
+-- The pod whose liquid loop a liquid rack already bolted down waits for]====] },
+    { [====[
+    -- 4) a node at its full: onto a free rail of its kind (the rack with power, the fullest first)
+]====],
+[====[
+    -- 3c) a fiber lead a rack or a node asks for
+    if due("fiber", 3) then
+      local sink, source, bay, key = K.fiberJob(W)
+      if sink then
+        return { score = 57, name = "Fiber for rack " .. tostring(bay), run = function()
+          local ok, why = K.connectId(W, "FiberLead", sink, source)
+          if ok then BA.note("Rack " .. tostring(bay) .. " has its fiber.") return end
+          if why == "nolead" then BA.noJudge = true later("fiber", 10) return end
+          K.refused[key] = os.clock()
+          BA.note("Fiber, rack " .. tostring(bay) .. ": " .. tostring(why) .. ".")
+        end }
+      end
+    end
+    -- 4) a node at its full: onto a free rail of its kind (the rack with power, the fullest first)
+]====] },
+    { [====[
+        if not best or distance < bestDistance then best, bestDistance = bay, distance end
+      end
+    end
+  end
+  return best
+end
+-- rails a node]====],
+[====[
+        if not best or (bestOff and not off) or (off == bestOff and distance < bestDistance) then best, bestDistance, bestOff = bay, distance, off end
+      end
+    end
+  end
+  return best
+end
+-- rails a node]====] },
+    { [====[
+    if rack.bolted and (rack.liquid == true) == (machine.liquid == true) then
+      local used, free = 0, nil
+]====],
+[====[
+    if rack.bolted and (rack.liquid == true) == (machine.liquid == true) and (not BA.fiberCase(machine.id) or BA.bayLit(rack.bay)) then
+      local used, free = 0, nil
+]====] },
+    { [====[
+function K.freeBay(W, skip, liquid)
+]====],
+[====[
+function K.freeBay(W, skip, liquid, fiber)
+  local forFiber = fiber or (liquid and BA.site == "Desert" and BA.fiberWaiting(W))
+  local bestOff
+]====] },
+    { [====[
+and not (skip and skip[bay.bay]) and (not liquid or K.loopLive(W, bay)) then
+]====],
+[====[
+and not (skip and skip[bay.bay]) and (not liquid or K.loopLive(W, bay)) and (not fiber or BA.bayLit(bay.bay)) then
+]====] },
+    { [====[
+        for _, at in ipairs(nets) do distance = math.min(distance, (bay.pos - at).Magnitude) end
+]====],
+[====[
+        for _, at in ipairs(nets) do distance = math.min(distance, (bay.pos - at).Magnitude) end
+        -- (a lit row for a fiber node waiting for its rack; else the dark rows first, the lit ones are kept for them)
+        local off = BA.site == "Desert" and BA.bayLit(bay.bay) ~= (forFiber == true)
+]====] },
+    { [====[
+  liquid = liquid == true
+  -- (rails:]====],
+[====[
+  liquid = liquid == true
+  local fiber = BA.site == "Desert" and BA.fiberCase(type(plan.machine.Case) == "table" and plan.machine.Case.Id or nil)
+  -- (rails:]====] },
+    { [====[
+    if (rack.liquid == true) == liquid then ordered[]====],
+[====[
+    if (rack.liquid == true) == liquid and (not fiber or not rack.bolted or BA.bayLit(rack.bay)) then ordered[]====] },
+    { [====[
+        local bay = K.freeBay(W, nil, liquid)
+        circuit]====],
+[====[
+        local bay = K.freeBay(W, nil, liquid, fiber)
+        circuit]====] },
+    { [====[
+      bay = K.freeBay(W, skip, liquid)
+]====],
+[====[
+      bay = K.freeBay(W, skip, liquid, fiber)
+]====] },
+    { [====[
+    plan.slotWhy = liquid and]====],
+[====[
+    plan.slotWhy = fiber and K.freeBay(W, nil, liquid) and "fiber" or liquid and]====] },
+    { [====[
+          more = math.min(more, BA.orderRoom() - 7)
+]====],
+[====[
+          more = math.min(more, BA.orderRoom() - 7)
+          if class and BA.fiberCase(class.case) then more = 0 end
+]====] },
+    { [====[
+      if rack then alive = kind == "Net" and rack.uplinked or kind == "Power" and rack.pduLive
+]====],
+[====[
+      if rack then alive = kind == "Net" and rack.uplinked or kind == "Power" and rack.pduLive
+        if kind == "Net" and BA.fiberCase(machine.id) and not BA.bayLit(rack.bay) then alive = false end
+]====] },
+    { [====[
+  local room = heat and type(heat.Rooms) == "table" and heat.Rooms[tier]
+]====],
+[====[
+  local room = heat and type(heat.Rooms) == "table" and (heat.Rooms[tier] or (tier == "DesertHall" and heat.Rooms.BigWarehouse))
+]====] },
+    { [====[
+NEEDS_NET[need] or need == "NoCoolant"
+]====],
+[====[
+NEEDS_NET[need] or need == "NoCoolant" or need == "NoFiber"
+]====] },
+    { [====[
+NoCoolant = "no coolant",]====],
+[====[
+NoCoolant = "no coolant", NoFiber = "no fiber",]====] },
+    { [====[
+    if kind and BA.cash() * (1 - (O.desertKeep or 10) / 100) >= price then
+]====],
+[====[
+    if kind and D.queueOpen() and BA.cash() * (1 - (O.desertKeep or 10) / 100) >= price then
+]====] },
+    { [====[
+  if O.holdAtCap ~= false and waits and]====],
+[====[
+  -- (not in the hall: contracts pay for compute past the cap, and it trains the next model)
+  if O.holdAtCap ~= false and BA.site ~= "Desert" and waits and]====] },
+    { [====[
+      if O.prebuiltAlways or markup <= income * (O.prebuiltMinutes or 5) then]====],
+[====[
+      if O.prebuiltAlways or markup <= income * (O.prebuiltMinutes or 5) or (BA.site == "Desert" and markup <= BA.cash() * 0.02) then]====] },
+    { [====[
+function K.freeRails(W, liquid)
+]====],
+[====[
+function K.freeRails(W, liquid, fiber)
+]====] },
+    { [====[
+    if (rack.liquid == true) == (liquid == true) then
+      local used = 0
+      for _ in pairs(rack.rails) do used += 1 end
+      free += rack.railCount - used]====],
+[====[
+    if (rack.liquid == true) == (liquid == true) and (not fiber or not rack.bolted or BA.bayLit(rack.bay)) then
+      local used = 0
+      for _ in pairs(rack.rails) do used += 1 end
+      free += rack.railCount - used]====] },
+    { [====[
+    if bay.live and K.bayOk(bay.bay) and not K.rackIn(W, bay.bay) and (not liquid or K.loopLive(W, bay)) then
+      local drop = K.dropOf(W, bay)
+      local plug = drop and W.used[drop.key .. "/" .. drop.id]
+      if drop and]====],
+[====[
+    if bay.live and K.bayOk(bay.bay) and not K.rackIn(W, bay.bay) and (not liquid or K.loopLive(W, bay)) and (not fiber or BA.bayLit(bay.bay)) then
+      local drop = K.dropOf(W, bay)
+      local plug = drop and W.used[drop.key .. "/" .. drop.id]
+      if drop and]====] },
+    { [====[
+function K.railsNow(W, liquid)
+]====],
+[====[
+function K.railsNow(W, liquid, fiber)
+]====] },
+    { [====[
+    if (rack.liquid == true) == (liquid == true) then
+      free += rack.railCount
+]====],
+[====[
+    if (rack.liquid == true) == (liquid == true) and (not fiber or not rack.bolted or BA.bayLit(rack.bay)) then
+      free += rack.railCount
+]====] },
+    { [====[
+          local more = math.min(BA.racks.freeRails(W, plan.liquid) - 1,]====],
+[====[
+          local fiber = class ~= nil and BA.site == "Desert" and BA.fiberCase(class.case) == true
+          local more = math.min(BA.racks.freeRails(W, plan.liquid, fiber) - 1,]====] },
+    { [====[
+BA.racks.railsNow(W, plan.liquid)]====],
+[====[
+BA.racks.railsNow(W, plan.liquid, fiber)]====] },
+    { [====[
+for _, lead in ipairs({ "PatchPower", "PatchNet" }) do
+              local short = more]====],
+[====[
+for _, lead in ipairs({ "PatchPower", fiber and "FiberLead" or "PatchNet" }) do
+              local short = more]====] },
+    { [====[
+          if class and BA.fiberCase(class.case) then more = 0 end
+]====],
+[====[
+          if class and BA.fiberCase(class.case) and not fiber then more = 0 end
+]====] },
+    { [====[
+orders < (O.inFlight or 3) and BA.orderRoom() >= 7]====],
+[====[
+orders < (BA.site == "Desert" and math.max(O.inFlight or 3, 5) or O.inFlight or 3) and BA.orderRoom() >= 7]====] },
+    { [====[
+function G.candidates(W, O)
+]====],
+[====[
+function G.readyBuilt()
+  if BA.site ~= "Desert" then return false end
+  local best = G.bestNode()
+  for _, class in pairs(G.prebuiltWanted(G.O)) do
+    if class.case == best then return true end
+  end
+  return false
+end
+function G.candidates(W, O)
+]====] },
+    { [====[
+  local plan = G.newDesign(stock, G.nextCase())
+  for _, id in pairs(plan and plan.added]====],
+[====[
+  local plan = not G.readyBuilt() and G.newDesign(stock, G.nextCase()) or nil
+  for _, id in pairs(plan and plan.added]====] },
+    { [====[
+function BA.coming()
+  local out = {}
+  for _, order in pairs(BA.orders()) do
+    if type(order) == "table" and order.Id then]====],
+[====[
+BA.orderSeen = {}
+function BA.orderLate(order)
+  if order.Site ~= nil and order.Site ~= BA.site and not BA.help then return true end
+  local parts = {}
+  for key, value in pairs(order) do
+    if type(value) ~= "table" then parts[#parts + 1] = tostring(key) .. "=" .. tostring(value) end
+  end
+  table.sort(parts)
+  local key = table.concat(parts, ";")
+  local now = os.clock()
+  local seen = BA.orderSeen[key]
+  -- (one just like it, long after the last: a new order)
+  if not seen or now - seen.last > 60 then
+    seen = { first = now }
+    BA.orderSeen[key] = seen
+  end
+  seen.last = now
+  return now - seen.first > 300
+end
+function BA.coming()
+  local out = {}
+  for _, order in pairs(BA.orders()) do
+    if type(order) == "table" and order.Id and not BA.orderLate(order) then]====] },
+    { [====[
+      local id = type(order) == "table" and order.Id or false
+      if not (id and]====],
+[====[
+      local id = type(order) == "table" and order.Id or false
+      local late = id and BA.orderLate(order)
+      if late then id = false end
+      if not late and not (id and]====] },
+    { [====[
+orders " .. words[BA.delivery.state]
+]====],
+[====[
+orders " .. words[BA.delivery.state]
+      local late = 0
+      for _, order in pairs(BA.orders()) do
+        if type(order) == "table" and order.Id and BA.orderLate(order) then late += 1 end
+      end
+      if late > 0 then parts[#parts + 1] = late .. " old deliveries not waited for" end
+]====] },
+    { [====[
+BA.orderRoom() >= 7 then]====],
+[====[
+BA.orderRoom() >= (BA.site == "Desert" and 5 or 7) then]====] },
+    { [====[
+more = math.min(more, BA.orderRoom() - 7)]====],
+[====[
+more = math.min(more, BA.orderRoom() - (BA.site == "Desert" and 5 or 7))]====] },
+    { [====[
+function K.leftover(W)
+  local G = BA.rigs
+]====],
+[====[
+function K.leftover(W)
+  local G = BA.rigs
+  if BA.site == "Desert" and G.readyBuilt() then
+    for _, machine in ipairs(W.machines) do
+      if machine.server and not machine.racked and machine.state == "Loose" and machine.need == "NoBoard" and not BA.locked(machine) and not K.young(machine)
+        and not refusedRecently(machine.uid .. "/sell", 120) then
+        local bare = true
+        for _, socket in ipairs(BA.sockets(BA.machineOf(machine.model))) do
+          if socket.Part then bare = false end
+        end
+        if bare then return machine end
+      end
+    end
+  end
+]====] },
+    { [====[
+function BA.buyable(id)
+]====],
+[====[
+function BA.buyable(id)
+  if BA.site ~= "Desert" and not BA.help and BA.fiberThing(id) then return false end
+]====] },
+    { [====[
+return string.format("%d|%s|%d", BA.gen(), tostring(BA.topPremises()), hand)]====],
+[====[
+return string.format("%d|%s|%d|%s", BA.gen(), tostring(BA.topPremises()), hand, BA.site)]====] },
+    { [====[
+  for id = 1, math.max(count, 24) do
+    local on = panel:GetAttribute("Breaker" .. id .. "On")]====],
+[====[
+  for id = 1, math.max(count, 64) do
+    local on = panel:GetAttribute("Breaker" .. id .. "On")]====] },
+    { [====[
+  if tap.circuit and not circuit then return false end
+  return circuit == nil or circuit.live ~= false]====],
+[====[
+  if tap.circuit and not circuit then return tap.owner:GetAttribute("Live") == true end
+  return circuit == nil or circuit.live ~= false]====] },
+    { [====[
+local function farmPage(hub)
+]====],
+[====[
+-- ---------------------------------------------------------------- Status: what goes on, what is next, what it waits for
+-- BA.overview() puts it in words from what the parts already know; the page only draws it. Nothing here acts or spends.
+BA.offers = {}
+-- every part's own next job as the worker last heard it (pick() calls this): the queue behind the one being done
+function BA.offer(job)
+  if type(job) ~= "table" or type(job.name) ~= "string" then return end
+  BA.offers[job.name] = { at = os.clock(), score = job.score or 0 }
+end
+local function clockText(seconds)
+  seconds = math.max(0, math.floor(tonumber(seconds) or 0))
+  if seconds >= 3600 then return string.format("%dh %02dm", math.floor(seconds / 3600), math.floor(seconds % 3600 / 60)) end
+  if seconds >= 60 then return string.format("%dm %02ds", math.floor(seconds / 60), seconds % 60) end
+  return seconds .. "s"
+end
+local function readJson(name)
+  local text = B.LP:GetAttribute(name)
+  if type(text) ~= "string" or text == "" then return {} end
+  local ok, value = pcall(function() return game:GetService("HttpService"):JSONDecode(text) end)
+  return ok and type(value) == "table" and value or {}
+end
+local LIMIT = {
+  bays = "No free rack bay with power, coolant and fiber.", power = "The circuits have no watts to spare.", heat = "Cooling is at its limit.",
+  network = "No free network port.", outlets = "No free outlet in reach.", loop = "A pod still waits for its liquid loop.",
+  ["bought already"] = "The parts for the next machine are bought and not in yet.",
+}
+local NEEDS = { NoNetwork = "network", NoPower = "power", NoBoard = "a board", NoUplink = "an uplink", NoCoolant = "coolant", Off = "switching on" }
+local SWITCHES = { { "buy", "Auto buy" }, { "racks", "Build racks and nodes" }, { "open", "Open deliveries" }, { "wire", "Plug in leads" }, { "powerOn", "Switch machines on" },
+  { "technicians", "Order racks" }, { "fiber", "Lay fiber" }, { "upgrade", "Upgrade racks" }, { "electrician", "Hire the electrician" }, { "train", "Auto train" } }
+
+function BA.overview()
+  local out = { now = "", detail = "", crew = {}, crewLine = "", waiting = {}, next = {}, why = {} }
+  local now = os.clock()
+  local D, X, G, W = BA.desert, BA.extra, BA.rigs, BA.W
+  local LP = B.LP
+  local function part(fn)
+    local ok, err = pcall(fn)
+    if not ok then out.fault = tostring(err) end
+  end
+  local function add(list, text) list[#list + 1] = text end
+
+  -- ---- the technicians
+  part(function()
+    local staff = BA.bal("Staff") or {}
+    local hired, orders = tonumber(LP:GetAttribute("StaffHired")) or 0, readJson("StaffOrders")
+    local working = 0
+    for _, order in ipairs(orders) do
+      if type(order) == "table" and order.State ~= "Done" then
+        local kind = (staff.Kinds or {})[order.Kind]
+        local need, work = math.max(tonumber(order.Need) or 1, 1), tonumber(order.Work) or 0
+        local busy = order.State == "Working"
+        if busy then working += 1 end
+        add(out.crew, { bay = tostring(order.Bay), what = tostring(kind and kind.Name or order.Kind), share = math.clamp(work / need, 0, 1), busy = busy })
+      end
+    end
+    table.sort(out.crew, function(a, b)
+      if a.busy ~= b.busy then return a.busy end
+      return a.share > b.share
+    end)
+    if hired == 0 then out.crewLine = "No technicians hired."
+    elseif #out.crew == 0 then out.crewLine = string.format("%d hired, no orders: they wait for a free bay.", hired)
+    else
+      local left = tonumber(LP:GetAttribute("StaffSecondsLeft")) or 0
+      out.crewLine = string.format("%d hired  ·  %d working  ·  %d waiting%s", hired, working, #out.crew - working, left > 0 and "  ·  all done in " .. clockText(left) or "")
+    end
+  end)
+
+  -- ---- what it waits for
+  part(function()
+    local server = workspace:GetServerTimeNow()
+    local soon, away, byId = {}, 0, {}
+    for _, order in pairs(BA.orders()) do
+      if type(order) == "table" and order.Id then
+        if order.Site ~= nil and order.Site ~= BA.site and not BA.help then away += 1
+        else
+          local entry = byId[order.Id]
+          if not entry then
+            entry = { id = order.Id, count = 0, left = math.huge }
+            byId[order.Id] = entry
+            soon[#soon + 1] = entry
+          end
+          entry.count += tonumber(order.Count) or 1
+          entry.left = math.min(entry.left, (tonumber(order.At) or server) - server)
+        end
+      end
+    end
+    table.sort(soon, function(a, b) return a.left < b.left end)
+    for index, entry in ipairs(soon) do
+      if index > 5 then add(out.waiting, string.format("%d more kinds of delivery", #soon - 5)) break end
+      add(out.waiting, string.format("Delivery: %dx %s, %s", entry.count, BA.name(entry.id), entry.left > 0 and "in " .. clockText(entry.left) or "landing now"))
+    end
+    if away > 0 then
+      add(out.waiting, string.format("%d old order%s for the %s, delivered on the next visit", away, away == 1 and "" or "s", BA.site == "Desert" and "warehouse" or "desert hall"))
+    end
+  end)
+  part(function()
+    local id, phase = LP:GetAttribute("ContractorJob"), LP:GetAttribute("ContractorPhase")
+    if type(id) == "string" and id ~= "" then
+      local jobs = (BA.bal("Contractor") or {}).Jobs or {}
+      add(out.waiting, string.format("Electrician: %s%s", tostring(jobs[id] and jobs[id].Name or id), type(phase) == "string" and phase ~= "" and " (" .. string.lower(phase) .. ")" or ""))
+    end
+    if X and X.savingFor then
+      add(out.waiting, string.format("Cash for %s: %s of %s", tostring(X.savingFor.job and X.savingFor.job.Name or X.savingFor.id), BA.cashText(BA.cash()), BA.cashText(X.savingFor.price)))
+    end
+    if G and G.waitMinutes and G.waitMinutes > 0 and G.best then
+      add(out.waiting, string.format("Cash for %s: about %s", tostring(G.best.label), clockText(G.waitMinutes * 60)))
+    end
+  end)
+  part(function()
+    local needs, floor = {}, 0
+    for _, machine in ipairs(W and W.machines or {}) do
+      -- (a node on the floor waits for a rail, whatever lead it says it lacks)
+      if machine.server and not machine.racked and not machine.running then floor += 1
+      elseif not machine.running and type(machine.need) == "string" and machine.need ~= "" then needs[machine.need] = (needs[machine.need] or 0) + 1 end
+    end
+    local names = {}
+    for need in pairs(needs) do names[#names + 1] = need end
+    table.sort(names)
+    if floor > 0 then add(out.waiting, string.format("%d node%s on the floor for a free rail", floor, floor == 1 and "" or "s")) end
+    for _, need in ipairs(names) do
+      add(out.waiting, string.format("%d machine%s without %s", needs[need], needs[need] == 1 and "" or "s", NEEDS[need] or need))
+    end
+    local run = BA.run()
+    if run.Active then
+      local size = tonumber(run.Size) or 0
+      add(out.waiting, string.format("Training: Gen %d%s%s", tonumber(run.Gen) or BA.gen() + 1, size > 0 and string.format(", %d%%", math.floor((tonumber(run.Done) or 0) / size * 100)) or "",
+        run.Paused and ", paused" or ""))
+    end
+  end)
+
+  -- ---- what comes next
+  part(function()
+    local list = {}
+    for name, offer in pairs(BA.offers) do
+      if now - offer.at > 60 then BA.offers[name] = nil
+      elseif now - offer.at < 12 and name ~= BA.job then list[#list + 1] = { name = name, score = offer.score } end
+    end
+    table.sort(list, function(a, b)
+      if a.score ~= b.score then return a.score > b.score end
+      return a.name < b.name
+    end)
+    for index, offer in ipairs(list) do
+      if index > 5 then break end
+      add(out.next, offer.name)
+    end
+  end)
+  part(function()
+    if BA.site == "Desert" and BA.O and BA.O.siteVisit and (BA.O.site or "hall") == "hall" and BA.landOf("Street") then
+      local wait = BA.visitAt and (BA.visitFailed and BA.visitFailed < 3 and BA.VISIT.retry or BA.VISIT.every) - (now - BA.visitAt) or 0
+      add(out.next, wait > 0 and "Warehouse visit: in " .. clockText(wait) .. " at the soonest" or "Warehouse visit: once the hall is idle or old orders wait there")
+    elseif BA.visit and BA.site == "Street" then add(out.next, "Back to the hall once the warehouse is done") end
+  end)
+  part(function()
+    if G and G.plan and not (BA.job and string.find(BA.job, "Buy ", 1, true)) then add(out.next, string.format("Order: %s (%s)", tostring(G.plan.label), BA.cashText(G.plan.cost))) end
+    if not (D and BA.site == "Desert" and D.hallBuilt()) then return end
+    local row = D.rowToLay()
+    if row then add(out.next, "Fiber for row " .. row) end
+    if D.upgrade then add(out.next, "Technicians: stronger nodes in bay " .. D.upgrade) end
+    local room = D.nextRoom()
+    if room then
+      local rich = D.roomAhead(room) or D.wantsRoom()
+      add(out.next, string.format("Electrician: %s (%s)%s", tostring(room.job and room.job.Name or room.id), BA.cashText(room.price),
+        rich and "" or ", once the hall is full or it costs a tenth of the cash"))
+    end
+  end)
+
+  -- ---- what holds it back
+  part(function()
+    if BA.orderRoom() <= 0 then add(out.why, "The shop takes no more orders until some land.") end
+    if BA.deliveryHold() then add(out.why, "Checking that deliveries land in the hall before buying more.") end
+    if G and G.hold then add(out.why, "The model is paid in full: saving instead of buying compute.") end
+    local limits = {}
+    for why, count in pairs(G and G.limits or {}) do
+      if count > 0 then limits[#limits + 1] = why end
+    end
+    table.sort(limits)
+    -- (while a plan goes ahead, what ruled the others out holds nothing back)
+    if not (G and G.plan) then
+      for _, why in ipairs(limits) do add(out.why, LIMIT[why] or "Held back by: " .. tostring(why) .. ".") end
+    end
+    if D and D.locked and BA.site == "Desert" then add(out.why, "Technicians cannot build " .. tostring(D.locked) .. " yet: the first node has to be built by hand (the hub does it).") end
+    for name, tries in pairs(BA.tries) do
+      if tries.till and tries.till > now then add(out.why, string.format("Set aside for %s: %s", clockText(tries.till - now), name)) end
+    end
+    -- (an old refusal holds nothing back)
+    if D and D.refusal ~= BA.refusalSeen then BA.refusalSeen, BA.refusalAt = D.refusal, now end
+    if D and D.refusal and now - (BA.refusalAt or now) < 180 then add(out.why, "Technicians, last refusal: " .. D.refusal) end
+    if X and X.jobRefusal and now < (X.wait.job or 0) then add(out.why, "Electrician: " .. X.jobRefusal) end
+    if BA.siteProblem then add(out.why, BA.siteProblem) end
+    if BA.wantError then add(out.why, "A fault: " .. string.sub(tostring(BA.wantError), 1, 140)) end
+    local off = {}
+    for _, switch in ipairs(SWITCHES) do
+      if Config.get("buildai." .. switch[1]) ~= true then off[#off + 1] = switch[2] end
+    end
+    if #off > 0 then add(out.why, "Switched off: " .. table.concat(off, ", ") .. ".") end
+  end)
+
+  -- ---- right now
+  part(function()
+    local ready, why = BA.ready()
+    local idle = BA.idleSince and now - BA.idleSince or 0
+    if not BA.started or not ready then
+      out.now = "Not working yet"
+      out.detail = why == "body" and "Waiting for your character." or why == "lot" and "Your lot is not loaded." or "Waiting for the game's data."
+    elseif BA.paused() then
+      out.now, out.detail = "Paused", "You are playing: it goes on a few seconds after your last click."
+    elseif BA.job then
+      out.now = BA.job
+      out.detail = BA.jobAt and now - BA.jobAt >= 2 and "For " .. clockText(now - BA.jobAt) or "Just started"
+    elseif idle < 4 then
+      out.now, out.detail = "Choosing the next job", tostring(BA.status or "")
+    else
+      out.now = "Nothing to do for " .. clockText(idle)
+      out.detail = out.waiting[1] and "Waiting. " .. out.waiting[1] .. "." or out.why[1] or (#out.crew > 0 and "The technicians are at work, and nothing else is left to do.") or "Everything is built."
+    end
+  end)
+  return out
+end
+
+local function statusPage(hub)
+  hub:page({ title = "Status", build = function(page)
+    -- lines of words, the unused ones folded away
+    local function lines(section, count, empty)
+      local rows = {}
+      for index = 1, count do rows[index] = section:note({ text = "" }) end
+      return function(list)
+        for index, row in ipairs(rows) do row.set(list[index] or (index == 1 and empty) or "") end
+      end
+    end
+    local now = page:section({ title = "Right now", full = true }):headline()
+    local crew = page:section({ title = "Technicians" })
+    local crewLine = crew:note({ text = "" })
+    local bars = {}
+    for index = 1, 8 do bars[index] = crew:bar() end
+    local nextUp = lines(page:section({ title = "Up next" }), 10, "Nothing in line.")
+    local waiting = lines(page:section({ title = "Waiting for" }), 10, "Nothing.")
+    local why = lines(page:section({ title = "What holds it back" }), 8, "Nothing. It works as fast as the shop delivers.")
+    local done = lines(page:section({ title = "Done" }), 8, "Nothing yet.")
+    local function draw()
+      local view = BA.overview()
+      now.set(view.now, view.detail)
+      crewLine.set(view.crewLine)
+      for index, bar in ipairs(bars) do
+        local order = view.crew[index]
+        if order then bar.set(order.bay .. "   " .. order.what, order.busy and string.format("%d%%", math.floor(order.share * 100)) or "in line", order.share) else bar.set() end
+      end
+      nextUp(view.next)
+      waiting(view.waiting)
+      why(view.why)
+      local log = {}
+      for index = 0, 7 do
+        local entry = BA.log[#BA.log - index]
+        if entry then log[#log + 1] = clockText(os.clock() - entry.at) .. " ago   " .. entry.text end
+      end
+      done(log)
+    end
+    B.try("buildai.overview", draw)
+    -- (twice a second, and only while the window is open)
+    Motion.every(function()
+      if Window.anyOpen() then draw() end
+    end, 2, "buildai.overview")
+  end })
+  -- the hub's own line, there with the window closed too
+  hub:live(function()
+    if not BA.started then return "Starting" end
+    if BA.paused() then return "Paused while you play" end
+    if BA.job then return BA.job end
+    local idle = BA.idleSince and os.clock() - BA.idleSince or 0
+    return idle < 4 and "Choosing the next job" or "Nothing to do for " .. clockText(idle)
+  end)
+end
+BA.statusPage = statusPage
+local function farmPage(hub)
+]====] },
+    { [====[
+    farmPage(hub)
+]====],
+[====[
+    statusPage(hub)
+    farmPage(hub)
+]====] },
+    { [====[
+      if ok and type(job) == "table" then job.hit = job.hit or BA.dueHit end
+]====],
+[====[
+      if ok and type(job) == "table" then
+        job.hit = job.hit or BA.dueHit
+        BA.offer(job)
+      end
+]====] },
+    { [====[
+        BA.busy, BA.job = true, job.name
+]====],
+[====[
+        BA.busy, BA.job, BA.jobAt = true, job.name, os.clock()
+]====] },
+    { [====[
+  tries.after = {}
+  if job.hit]====],
+[====[
+  tries.after = {}
+  tries.till = os.clock() + seconds
+  if job.hit]====] },
+    { [====[
+  icon = "cpu",
+  tabs = function(hub)
+]====],
+[====[
+  icon = "cpu",
+  layout = {
+    { "Status", top = { "Right now" }, left = { "Technicians", "Waiting for", "Done" }, right = { "Up next", "What holds it back", "Your lab" } },
+    { "Hall", left = { "The desert" }, right = { "Racks and tools", "Connections", "Growing" } },
+    { "Machines", left = { "Building", "Layout", "Training" }, right = { "Power and heat", "Your machines" } },
+    { "Money", left = { "Buying" }, right = { "Selling", "Contracts", "Free stuff" } },
+    { "More", left = { "Pop-ups" }, right = { "Session", "Help a mate" } },
+    hide = { "What it did" }, -- (Status has it)
+  },
+  tabs = function(hub)
+]====] },
+  },
+}
