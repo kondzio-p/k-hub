@@ -152,7 +152,7 @@ Pokaż użytkownikowi krótką listę: co da się zautomatyzować, w jakiej kole
   z tego commita, położony w głównym folderze.
 - Jeden pracownik na grę: każda część zgłasza zadanie z ważnością, wykonuje się najważniejsze. Zadanie, które się nie udaje, idzie na bok na coraz dłużej.
 - Działaj tak, jak gracz: przez akcje samej gry, z odległości i w tempie, na które pozwala.
-- Każda gra od początku ma: osobny przełącznik na każdą funkcję, zakładkę **Status** (co robi, na co czeka, co go blokuje) i raport bez danych graczy, zapisywany co 5 minut.
+- Każda gra od początku ma: osobny przełącznik na każdą funkcję, zakładkę **Status** (co robi, na co czeka, co go blokuje) i raport bez danych graczy pod przyciskiem (sam zapisuje się tylko na czas testów).
 
 ### Etap 4. Testy przed wysłaniem
 

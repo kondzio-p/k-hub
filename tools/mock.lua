@@ -120,7 +120,7 @@ do
   BA.idleSince = clock - 60 check("visit: stays while an order is to land", step() == false and BA.site == "Street")
   check("visit: buys at first, not near its end", BA.may("Order")) local at = clock clock = BA.siteAt + 601 check("visit: no order late", not BA.may("Order")) clock = at
   DATA.Economy.Orders = {} BA.idleSince = clock - 60 HALL.attrs.OwnerUserId, HALL.attrs.OwnerAway = 777123, nil LP.attrs.SiteLive = "Desert"
-  step() check("visit: back when done, with a report", BA.site == "Desert" and BA.visit == false and wrote == "KHub/street_report.txt")
+  step() check("visit: back when done, no file written", BA.site == "Desert" and BA.visit == false and wrote == nil)
   DATA.Economy.Orders = { order("Street") } clock = clock + 700 BA.idleSince = clock - 500 check("visit: not again within the hour", step() == false)
   DATA.Economy.Orders = {} clock = clock + 3000 BA.idleSince = clock - 200 LP.attrs.SiteLive = "Street" step() check("visit: an idle hall, an hour on", BA.site == "Street")
   clock = clock + 901 BA.idleSince = nil LP.attrs.SiteLive = "Desert" step() check("visit: fifteen minutes at most", BA.site == "Desert") LP.attrs.SiteLive = nil writefile = nil BA.idleSince = nil
@@ -272,21 +272,18 @@ do
   DATA.Economy.Cash, BA.unlockContext, BA.classBuyable = cash, context, buyable
 end
 G2.bestMode, G2.bestNode, G2.nodeTf, G2.O, K2.waitingNodes, BA.locked, BA.sockets, BA.machineOf, BA.classes, D.full = table.unpack(keep, 1, 10)
-do -- the season's code, read once, without the name
-  local keepT, keepG, keepL = task, game.GetService, LP.FindFirstChild
-  local item = { IsA = function() return true end, GetFullName = function() return "RS.SeasonController" end }
-  local other = { IsA = function() return true end, GetFullName = function() return "RS.Shop" end }
-  local root = { GetDescendants = function() return { item, other } end } local none = { GetDescendants = function() return {} end }
-  local wrote, name = {}, tostring(LP.UserId)
-  task = setmetatable({ spawn = function(f) f() end, wait = function() end }, { __index = keepT })
-  game.GetService = function() return root end LP.FindFirstChild = function() return none end
-  LP.Name, LP.DisplayName = LP.Name or "Some-Name", LP.DisplayName or "Some-Name"
-  decompile = function() return "claim(" .. LP.Name .. ")" end local w, f = writefile, isfile
-  writefile = function(k, v) wrote[k] = v end isfile = function() return false end
-  D.seasonRead = nil D.readSeason() local text = wrote["KHub/season.txt"] or ""
-  check("season: its code is kept, nothing else, no name", text:find("SeasonController") and not text:find("RS.Shop") and text:find("claim%(ME%)") ~= nil)
-  wrote = {} D.readSeason() check("season: once", next(wrote) == nil)
-  writefile, isfile, decompile, task, game.GetService, LP.FindFirstChild = w, f, nil, keepT, keepG, keepL
+do -- the season's rewards
+  local want for _, part in ipairs(BA.parts) do if part.id == "extra" then want = part.want end end
+  local real, asked = BA.call, {}
+  BA.call = function(name, ...) asked[#asked + 1] = { name, ... } return true, { Claimed = 2, Ids = {} } end
+  local function claim() clock = clock + 60 local job = want() return job and job.name == "Claim the season rewards" and job or nil end
+  LP.attrs.SeasonClaimable = 0 check("season: nothing to claim, nothing asked", claim() == nil)
+  LP.attrs.SeasonClaimable = 2 local job = claim() check("season: two rewards ready", job ~= nil)
+  job.run() check("season: claimed in one call, nothing bought", #asked == 1 and asked[1][1] == "SeasonIntent" and asked[1][2] == "ClaimAll" and BA.extra.seasonClaimed == 2)
+  BA.call = function() return false, "Busy", "Slow down" end claim().run() check("season: refused, not again for ten minutes", claim() == nil)
+  clock = clock + 600 check("season: then again", claim() ~= nil)
+  conf["buildai.season"] = false check("season: not when switched off", claim() == nil) conf["buildai.season"] = nil
+  LP.attrs.SeasonClaimable = nil BA.call = real
 end
 -- deliveries
 DATA.Economy.Orders = { { Id = "PatchNet", Count = 7, At = 1 } } check("delivery: waited for", BA.coming().PatchNet == 7)

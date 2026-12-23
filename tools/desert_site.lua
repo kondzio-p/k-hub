@@ -238,12 +238,6 @@ function BA.chooseSite()
   end
   local lot, left = BA.landOf(wanted), BA.landOf(BA.site)
   if not lot then return false end
-  -- (what was found at the warehouse, for the report)
-  if BA.visit and wanted == "Desert" and type(writefile) == "function" then
-    local fine, text = pcall(BA.siteReport)
-    B.identity()
-    if fine then pcall(writefile, "KHub/street_report.txt", text) end
-  end
   if why == "a visit" then BA.visitAt = now end
   local ok, problem = BA.arrive(lot)
   if ok and not BA.unpacked(wanted) then

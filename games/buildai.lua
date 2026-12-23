@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "e856bcf6",
+  version = "31b014a2",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part e856bcf6
+-- khub part 31b014a2
 local B = ...
 ]====],
-  size = 472822,
+  size = 471715,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -259,12 +259,6 @@ function BA.chooseSite()
   end
   local lot, left = BA.landOf(wanted), BA.landOf(BA.site)
   if not lot then return false end
-  -- (what was found at the warehouse, for the report)
-  if BA.visit and wanted == "Desert" and type(writefile) == "function" then
-    local fine, text = pcall(BA.siteReport)
-    B.identity()
-    if fine then pcall(writefile, "KHub/street_report.txt", text) end
-  end
   if why == "a visit" then BA.visitAt = now end
   local ok, problem = BA.arrive(lot)
   if ok and not BA.unpacked(wanted) then
@@ -919,38 +913,6 @@ function D.fillFirst()
   end
   return D.filling
 end
--- The season's code, read once into KHub/season.txt: what a reward is claimed with is in no file read so far. Calls nothing.
-function D.readSeason()
-  if D.seasonRead or type(decompile) ~= "function" or type(writefile) ~= "function" then return end
-  D.seasonRead = true
-  if type(isfile) == "function" and select(2, pcall(isfile, "KHub/season.txt")) == true then return end
-  task.spawn(function()
-    task.wait(60)
-    local out, count = {}, 0
-    for _, root in ipairs({ game:GetService("ReplicatedStorage"), B.LP:FindFirstChild("PlayerScripts") }) do
-      for _, item in ipairs(root:GetDescendants()) do
-        if count < 40 and B.alive and item:IsA("LuaSourceContainer") and string.find(item:GetFullName(), "Season", 1, true) then
-          count += 1
-          local done, ok, text = false, false, nil
-          task.spawn(function()
-            ok, text = pcall(decompile, item)
-            done = true
-          end)
-          local start = os.clock()
-          while not done and os.clock() - start < 25 do task.wait(0.1) end
-          out[#out + 1] = "===== " .. item:GetFullName() .. "\n" .. (done and tostring(text) or "timed out")
-          task.wait(1)
-        end
-      end
-    end
-    if not B.alive or count == 0 then return end
-    local whole = table.concat(out, "\n")
-    for _, word in ipairs({ B.LP.Name, B.LP.DisplayName, tostring(B.LP.UserId) }) do
-      if #word > 3 then whole = string.gsub(whole, (string.gsub(word, "%p", "%%%0")), "ME") end
-    end
-    pcall(writefile, "KHub/season.txt", whole)
-  end)
-end
 -- is there nothing left for the technicians to put a rack in or make stronger, and few orders open: then the hall wants its
 -- next pod. (Not while the A8 still waits for its first node by hand: upgrades come before a pod.)
 function D.wantsRoom()
@@ -1041,7 +1003,6 @@ end
 
 local function moreWork(O)
   if not (D.hallBuilt() and BA.site == "Desert") or BA.mateId then return nil end
-  D.readSeason()
   local W = BA.W
   local spare = BA.cash() * (1 - (O.desertKeep or 10) / 100)
   -- 1) fiber for a powered row that has none
@@ -1183,13 +1144,6 @@ D.moreWork = moreWork
     { [====[
   desert:slider({ id = "buildai.crewMax",]====],
 [====[
-  -- (the report by itself every five minutes in the hall: a file in the executor's folder, sent nowhere)
-  Motion.every(function()
-    if BA.site ~= "Desert" or type(writefile) ~= "function" then return end
-    local ok, text = pcall(BA.siteReport)
-    B.identity()
-    if ok then pcall(writefile, "KHub/desert_report.txt", text) end
-  end, 1 / 300, "buildai.desertReport") -- (times a second)
   desert:toggle({ id = "buildai.fiber", label = "Lay fiber", desc = "Buys drums and lays each powered row.", default = false })
   desert:toggle({ id = "buildai.crew", label = "Hire technicians", desc = "Up to four, while orders pile up. 2M a minute each.", default = false })
   desert:toggle({ id = "buildai.upgrade", label = "Upgrade racks", desc = "Hall full: older nodes swapped for the strongest.", default = false })
@@ -1197,7 +1151,7 @@ D.moreWork = moreWork
     { [====[
 ArchitectIntent = { 3, 1 }, StaffIntent = { 3, 1 },]====],
 [====[
-ArchitectIntent = { 3, 1 }, FiberIntent = { 3, 1 }, StaffIntent = { 3, 1 },]====] },
+ArchitectIntent = { 3, 1 }, FiberIntent = { 3, 1 }, SeasonIntent = { 3, 4 }, StaffIntent = { 3, 1 },]====] },
     { [====[
       if box.state == "Loose" and not box.enclosed and not covered[box.uid] and not (refusedAt]====],
 [====[
@@ -1996,5 +1950,37 @@ and not G.oldCase(caseId) and not (server and (G.oldNode(caseId, W) or G.laterNo
 [====[
     if open and kind == "GenB" and (D.nextRoom() or (not every and D.fillFirst())) then open = false end
 ]====] },
+    { [====[
+  if O.crate and due("crate", 20) then
+]====],
+[====[
+  local earned = tonumber(B.LP:GetAttribute("SeasonClaimable")) or 0
+  if earned > 0 and Config.get("buildai.season") ~= false and due("season", 20) then
+    return { score = 48, name = "Claim the season rewards", run = function()
+      local ok, value, text = BA.call("SeasonIntent", "ClaimAll")
+      local count = ok and type(value) == "table" and tonumber(value.Claimed) or 0
+      if count > 0 then
+        X.seasonClaimed = (X.seasonClaimed or 0) + count
+        X.seasonRefusal = nil
+        BA.note(string.format("Claimed %d season rewards.", count))
+        BA.toast("Season", string.format("%d rewards claimed.", count), "gem", "ok")
+      else
+        X.wait.season = os.clock() + 600
+        X.seasonRefusal = tostring(text or value)
+        BA.note("Season rewards: " .. X.seasonRefusal .. ".")
+      end
+    end }
+  end
+  if O.crate and due("crate", 20) then
+]====] },
+    { [====[
+  free:toggle({ id = "buildai.crate", label = "Daily crate",]====],
+[====[
+  free:toggle({ id = "buildai.season", label = "Season rewards", desc = "Claims what the season pass has ready. Buys nothing.", default = true })
+  free:toggle({ id = "buildai.crate", label = "Daily crate",]====] },
+    { [====[
+string.format("Codes left %d  ·  crates %d", #left, X.crates)]====],
+[====[
+string.format("Codes left %d  ·  crates %d  ·  season %d", #left, X.crates, X.seasonClaimed or 0) .. (X.seasonRefusal and ("  ·  season: " .. X.seasonRefusal) or "")]====] },
   },
 }

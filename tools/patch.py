@@ -241,18 +241,11 @@ sub('''  for _, id in ipairs({ "land", "build", "technicians" }) do BA.full(id) 
     Config.set("buildai.desertV3", true)
   end
 ''')
-sub('''  desert:slider({ id = "buildai.crewMax",''', '''  -- (the report by itself every five minutes in the hall: a file in the executor's folder, sent nowhere)
-  Motion.every(function()
-    if BA.site ~= "Desert" or type(writefile) ~= "function" then return end
-    local ok, text = pcall(BA.siteReport)
-    B.identity()
-    if ok then pcall(writefile, "KHub/desert_report.txt", text) end
-  end, 1 / 300, "buildai.desertReport") -- (times a second)
-  desert:toggle({ id = "buildai.fiber", label = "Lay fiber", desc = "Buys drums and lays each powered row.", default = false })
+sub('''  desert:slider({ id = "buildai.crewMax",''', '''  desert:toggle({ id = "buildai.fiber", label = "Lay fiber", desc = "Buys drums and lays each powered row.", default = false })
   desert:toggle({ id = "buildai.crew", label = "Hire technicians", desc = "Up to four, while orders pile up. 2M a minute each.", default = false })
   desert:toggle({ id = "buildai.upgrade", label = "Upgrade racks", desc = "Hall full: older nodes swapped for the strongest.", default = false })
   desert:slider({ id = "buildai.crewMax",''')
-sub('''ArchitectIntent = { 3, 1 }, StaffIntent = { 3, 1 },''', '''ArchitectIntent = { 3, 1 }, FiberIntent = { 3, 1 }, StaffIntent = { 3, 1 },''')
+sub('''ArchitectIntent = { 3, 1 }, StaffIntent = { 3, 1 },''', '''ArchitectIntent = { 3, 1 }, FiberIntent = { 3, 1 }, SeasonIntent = { 3, 4 }, StaffIntent = { 3, 1 },''')
 sub('''      if box.state == "Loose" and not box.enclosed and not covered[box.uid] and not (refusedAt''', '''      if box.contains ~= "FiberDrum" and box.state == "Loose" and not box.enclosed and not covered[box.uid] and not (refusedAt''')
 sub('''  X.savingFor = nil
   if not O.jobsAlways then return nil end
@@ -601,6 +594,31 @@ sub("""      if machine and racks and not G.oldNode(class.case, W) then
 sub("""    if open and kind == "GenB" and D.nextRoom() then open = false end
 """, """    if open and kind == "GenB" and (D.nextRoom() or (not every and D.fillFirst())) then open = false end
 """)
+
+# the season: every reward already earned, in one call; nothing is bought there
+sub("""  if O.crate and due("crate", 20) then
+""", """  local earned = tonumber(B.LP:GetAttribute("SeasonClaimable")) or 0
+  if earned > 0 and Config.get("buildai.season") ~= false and due("season", 20) then
+    return { score = 48, name = "Claim the season rewards", run = function()
+      local ok, value, text = BA.call("SeasonIntent", "ClaimAll")
+      local count = ok and type(value) == "table" and tonumber(value.Claimed) or 0
+      if count > 0 then
+        X.seasonClaimed = (X.seasonClaimed or 0) + count
+        X.seasonRefusal = nil
+        BA.note(string.format("Claimed %d season rewards.", count))
+        BA.toast("Season", string.format("%d rewards claimed.", count), "gem", "ok")
+      else
+        X.wait.season = os.clock() + 600
+        X.seasonRefusal = tostring(text or value)
+        BA.note("Season rewards: " .. X.seasonRefusal .. ".")
+      end
+    end }
+  end
+  if O.crate and due("crate", 20) then
+""")
+sub("""  free:toggle({ id = "buildai.crate", label = "Daily crate",""", """  free:toggle({ id = "buildai.season", label = "Season rewards", desc = "Claims what the season pass has ready. Buys nothing.", default = true })
+  free:toggle({ id = "buildai.crate", label = "Daily crate",""")
+sub("""string.format("Codes left %d  ·  crates %d", #left, X.crates)""", """string.format("Codes left %d  ·  crates %d  ·  season %d", #left, X.crates, X.seasonClaimed or 0) .. (X.seasonRefusal and ("  ·  season: " .. X.seasonRefusal) or "")""")
 
 COMMIT_URL = f"https://raw.githubusercontent.com/Mrzaytoon/based-hub/{COMMIT}/BasedHub.lua"
 FROM, TO = "do -- buildai.lua\n", "do -- glorybound.lua\n"

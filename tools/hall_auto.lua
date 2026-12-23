@@ -121,38 +121,6 @@ function D.fillFirst()
   end
   return D.filling
 end
--- The season's code, read once into KHub/season.txt: what a reward is claimed with is in no file read so far. Calls nothing.
-function D.readSeason()
-  if D.seasonRead or type(decompile) ~= "function" or type(writefile) ~= "function" then return end
-  D.seasonRead = true
-  if type(isfile) == "function" and select(2, pcall(isfile, "KHub/season.txt")) == true then return end
-  task.spawn(function()
-    task.wait(60)
-    local out, count = {}, 0
-    for _, root in ipairs({ game:GetService("ReplicatedStorage"), B.LP:FindFirstChild("PlayerScripts") }) do
-      for _, item in ipairs(root:GetDescendants()) do
-        if count < 40 and B.alive and item:IsA("LuaSourceContainer") and string.find(item:GetFullName(), "Season", 1, true) then
-          count += 1
-          local done, ok, text = false, false, nil
-          task.spawn(function()
-            ok, text = pcall(decompile, item)
-            done = true
-          end)
-          local start = os.clock()
-          while not done and os.clock() - start < 25 do task.wait(0.1) end
-          out[#out + 1] = "===== " .. item:GetFullName() .. "\n" .. (done and tostring(text) or "timed out")
-          task.wait(1)
-        end
-      end
-    end
-    if not B.alive or count == 0 then return end
-    local whole = table.concat(out, "\n")
-    for _, word in ipairs({ B.LP.Name, B.LP.DisplayName, tostring(B.LP.UserId) }) do
-      if #word > 3 then whole = string.gsub(whole, (string.gsub(word, "%p", "%%%0")), "ME") end
-    end
-    pcall(writefile, "KHub/season.txt", whole)
-  end)
-end
 -- is there nothing left for the technicians to put a rack in or make stronger, and few orders open: then the hall wants its
 -- next pod. (Not while the A8 still waits for its first node by hand: upgrades come before a pod.)
 function D.wantsRoom()
@@ -243,7 +211,6 @@ end
 
 local function moreWork(O)
   if not (D.hallBuilt() and BA.site == "Desert") or BA.mateId then return nil end
-  D.readSeason()
   local W = BA.W
   local spare = BA.cash() * (1 - (O.desertKeep or 10) / 100)
   -- 1) fiber for a powered row that has none
