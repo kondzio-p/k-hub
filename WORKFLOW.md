@@ -190,3 +190,7 @@ Raport i skan podają wersję gry. Jeśli coś przestało działać: nowy skan z
 | 4. Wersja 1 | włączasz jedną funkcję na 10–15 minut | pisze, testuje na atrapie, wrzuca |
 | 5. Poprawki | „gotowe” albo zrzut Status | czyta raport i poprawia |
 | 6. Dalej | wybierasz następną funkcję | dokłada ją i zapisuje, co potwierdzone |
+
+## Wydajność
+
+Po każdej zmianie w farmie uruchom `python tools/bench.py`: liczy, ile kosztuje jedno spojrzenie na pełną halę (480 node'ów) i pilnuje, żeby zapamiętane dane nie ukryły zmiany. Bez czytania całej działki od nowa, a dłuższa praca w kawałkach (`BA.breath()`).

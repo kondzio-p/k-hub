@@ -254,10 +254,10 @@ local function statusPage(hub)
       done(log)
     end
     B.try("buildai.overview", draw)
-    -- (twice a second, and only while the window is open)
+    -- (once a second, and only while it is looked at)
     Motion.every(function()
-      if Window.anyOpen() then draw() end
-    end, 2, "buildai.overview")
+      if Window.showing("Status") then draw() end
+    end, 1, "buildai.overview")
   end })
   -- the hub's own line, there with the window closed too
   hub:live(function()

@@ -67,6 +67,10 @@ def main():
       code = 273 run(30) assert(went == 0, "another device") code = 267 text = "You are banned" run(30) assert(went == 0, "a ban") code = 772 run(20) assert(went == 0, "a failed teleport")
       code = 277 run(7) assert(went == 0) run(4) assert(went == 1 and #queued == 1) assert(load(queued[1])) run(65) assert(went == 3 and #queued == 1, went)
       HUB.Config.set("hub.rejoin", false) run(200) assert(went == 3) HUB.Config.set("hub.rejoin", true)""")
+    # a line on a tab no one looks at says so (nothing is worked out for it), and the world drawn or not
+    L.execute("""local W, drawn = HUB.Window, {} HUB.S.RunService.Set3dRenderingEnabled = function(_, on) drawn[#drawn + 1] = on end
+      W.show(true) W.go("Hall") assert(W.showing("Hall") and not W.showing("Money")) W.show(false) assert(not W.showing("Hall")) W.show(true)
+      HUB.Config.set("hub.dark", true) assert(drawn[#drawn] == false) HUB.Config.set("hub.dark", false) assert(drawn[#drawn] == true)""")
     L.execute("local first = HUB start({ id = 'buildai', name = 'Build an AI' }) assert(first.alive == false and #hidden.kids == 1, 'the old window is gone') HUB.unload() assert(#hidden.kids == 0 and env.KHUB == nil)")
     L, G = whole({}, farm=False); assert not list(G.warns.values()) and [t.title for t in G.HUB.Window.order.values()] == ["This game", "Settings"] and G.HUB.Config.get("hub.key") == "V"
     print("hub: the farm on its tabs, controls, settings taken over, search, key, anti-afk, second start, a game without a part ok")

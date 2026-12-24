@@ -393,6 +393,10 @@ function BA.siteReport()
     end
   end
   if G then
+    local parts = {}
+    for id, took in pairs(BA.load.parts) do parts[#parts + 1] = string.format("%s %.1f", id, took) end
+    table.sort(parts)
+    add(string.format("load: one look %.1f ms, the longest choice of each part, ms: %s", BA.load.look or -1, table.concat(parts, ", ")))
     add("limits " .. dump(G.limits or {}, 2, {}) .. ", plan " .. tostring(G.plan and G.plan.label) .. ", best " .. tostring(G.best and G.best.label) .. " cost " .. tostring(G.best and G.best.cost) .. ", hold " .. tostring(G.hold)
       .. ", cash " .. tostring(BA.cash()))
   end

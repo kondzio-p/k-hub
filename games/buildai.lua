@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "31b014a2",
+  version = "431edc9a",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part 31b014a2
+-- khub part 431edc9a
 local B = ...
 ]====],
-  size = 471715,
+  size = 477899,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -414,6 +414,10 @@ function BA.siteReport()
     end
   end
   if G then
+    local parts = {}
+    for id, took in pairs(BA.load.parts) do parts[#parts + 1] = string.format("%s %.1f", id, took) end
+    table.sort(parts)
+    add(string.format("load: one look %.1f ms, the longest choice of each part, ms: %s", BA.load.look or -1, table.concat(parts, ", ")))
     add("limits " .. dump(G.limits or {}, 2, {}) .. ", plan " .. tostring(G.plan and G.plan.label) .. ", best " .. tostring(G.best and G.best.label) .. " cost " .. tostring(G.best and G.best.cost) .. ", hold " .. tostring(G.hold)
       .. ", cash " .. tostring(BA.cash()))
   end
@@ -1828,10 +1832,10 @@ local function statusPage(hub)
       done(log)
     end
     B.try("buildai.overview", draw)
-    -- (twice a second, and only while the window is open)
+    -- (once a second, and only while it is looked at)
     Motion.every(function()
-      if Window.anyOpen() then draw() end
-    end, 2, "buildai.overview")
+      if Window.showing("Status") then draw() end
+    end, 1, "buildai.overview")
   end })
   -- the hub's own line, there with the window closed too
   hub:live(function()
@@ -1982,5 +1986,365 @@ and not G.oldCase(caseId) and not (server and (G.oldNode(caseId, W) or G.laterNo
 string.format("Codes left %d  ·  crates %d", #left, X.crates)]====],
 [====[
 string.format("Codes left %d  ·  crates %d  ·  season %d", #left, X.crates, X.seasonClaimed or 0) .. (X.seasonRefusal and ("  ·  season: " .. X.seasonRefusal) or "")]====] },
+    { [====[
+local machineCache, machineCount = {}, 0
+]====],
+[====[
+-- (kept by model until its MachineJson changes. Before 2.3 one table of 400, emptied when full: a hall of 467 nodes emptied it on
+-- every pass, and each node was decoded again several times a second)
+local machineCache = setmetatable({}, { __mode = "k" })
+local rates, socketLists, summaries = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
+local listening = setmetatable({}, { __mode = "k" })
+-- The hub's turn on the engine's one thread: after a few milliseconds the next frame is let through.
+local turnAt = 0
+BA.load = { spent = 0, parts = {} }
+function BA.breath()
+  local now = os.clock()
+  if now - turnAt < 0.004 or not coroutine.isyieldable() then return end
+  BA.load.spent += math.min(now - turnAt, 1)
+  task.wait()
+  turnAt = os.clock()
+end
+function BA.turn() turnAt = os.clock() end
+function BA.turnOver()
+  local now = os.clock()
+  BA.load.spent += math.min(now - turnAt, 1)
+  turnAt = now
+end
+]====] },
+    { [====[
+  local json = model and model:GetAttribute("MachineJson")
+  if type(json) ~= "string" then return nil end
+  local hit = machineCache[json]
+  if hit then return hit end
+]====],
+[====[
+  if not model then return nil end
+  local hit = machineCache[model]
+  if hit and hit.fresh then return hit.machine end
+  local json = model:GetAttribute("MachineJson")
+  if type(json) ~= "string" then return nil end
+  if not listening[model] and model.GetAttributeChangedSignal then
+    listening[model] = true
+    B.connect(model:GetAttributeChangedSignal("MachineJson"), function()
+      if machineCache[model] then machineCache[model].fresh = false end
+    end, "machine")
+  end
+  if hit and hit.json == json then
+    hit.fresh = listening[model] == true
+    return hit.machine
+  end
+]====] },
+    { [====[
+  machineCount += 1
+  if machineCount > 400 then
+    machineCache, machineCount = {}, 0
+  end
+  machineCache[json] = machine
+]====],
+[====[
+  machineCache[model] = { json = json, machine = machine, fresh = listening[model] == true }
+]====] },
+    { [====[
+  if not (M and machine) then return 0, 0, false, nil end
+  local fine, need = BA.ask(M.BootCheck, machine)
+]====],
+[====[
+  if not (M and machine) then return 0, 0, false, nil end
+  local known = rates[machine]
+  if known then return known[1], known[2], known[3], known[4] end
+  local fine, need = BA.ask(M.BootCheck, machine)
+]====] },
+    { [====[
+  return boots and compute or 0, draw, boots, (fine ~= true) and need or nil
+end
+function BA.sockets(machine)
+  local M = BA.core("Machine")
+]====],
+[====[
+  rates[machine] = { boots and compute or 0, draw, boots, (fine ~= true) and need or nil }
+  return boots and compute or 0, draw, boots, (fine ~= true) and need or nil
+end
+function BA.sockets(machine)
+  if machine and socketLists[machine] then return socketLists[machine] end
+  local M = BA.core("Machine")
+]====] },
+    { [====[
+  return type(list) == "table" and list or {}
+end
+function BA.summary(machine)
+  local M = BA.core("Machine")
+  local out = M and machine and BA.ask(M.Summary, machine)
+  return type(out) == "table" and out or {}
+]====],
+[====[
+  if type(list) == "table" then socketLists[machine] = list end
+  return type(list) == "table" and list or {}
+end
+function BA.summary(machine)
+  if machine and summaries[machine] then return summaries[machine] end
+  local M = BA.core("Machine")
+  local out = M and machine and BA.ask(M.Summary, machine)
+  if type(out) == "table" then summaries[machine] = out end
+  return type(out) == "table" and out or {}
+]====] },
+    { [====[
+local fixed = { building = nil, count = -1 }
+local function readBuilding(building)
+  local count = #building:GetDescendants()
+  if fixed.building == building and fixed.count == count then return fixed end
+  local out = {]====],
+[====[
+-- What a thing is made of (its ports, its parts) is read once and again when something is added to it or taken out, and once a
+-- minute at the latest. shapes[thing].old: to be read again.
+local shapes, watched = setmetatable({}, { __mode = "k" }), setmetatable({}, { __mode = "k" })
+local function shapeOf(thing, read)
+  local shape = shapes[thing]
+  if shape and not shape.old and os.clock() < shape.till then return shape end
+  if not watched[thing] and thing.DescendantAdded then
+    watched[thing] = true
+    local function changed()
+      if shapes[thing] then shapes[thing].old = true end
+    end
+    B.connect(thing.DescendantAdded, changed, "shape")
+    B.connect(thing.DescendantRemoving, changed, "shape")
+  end
+  shape = read(thing)
+  shape.till = watched[thing] and os.clock() + 45 + math.random() * 30 or 0
+  shapes[thing] = shape
+  return shape
+end
+local function readParts(thing)
+  local shape = { ports = {}, parts = {} }
+  for _, item in ipairs(thing:GetDescendants()) do
+    if item:IsA("Attachment") then
+      if string.sub(item.Name, 1, 5) == "Port_" and item:GetAttribute("PortType") then
+        shape.ports[#shape.ports + 1] = { attachment = item, id = string.sub(item.Name, 6), type = item:GetAttribute("PortType"), role = item:GetAttribute("PortRole") }
+      end
+    elseif item:IsA("Model") and item:GetAttribute("Uid") then shape.parts[#shape.parts + 1] = item end
+  end
+  return shape
+end
+local fixed = { building = nil, count = -1, at = -math.huge }
+local buildingChanged = setmetatable({}, { __mode = "k" })
+local function readBuilding(building)
+  local known = fixed.building == building
+  -- (a change is looked at after three seconds at the soonest: a crew at work adds and removes things all the time)
+  if known and buildingChanged[building] ~= nil and os.clock() < fixed.at + (buildingChanged[building] and 3 or 60) then return fixed end
+  local all = building:GetDescendants()
+  local count = #all
+  if building.DescendantAdded then
+    if buildingChanged[building] == nil then
+      local function changed() buildingChanged[building] = true end
+      B.connect(building.DescendantAdded, changed, "building")
+      B.connect(building.DescendantRemoving, changed, "building")
+    end
+    buildingChanged[building] = false
+  end
+  fixed.at = os.clock()
+  if known and fixed.count == count then return fixed end
+  local out = { at = os.clock(),]====] },
+    { [====[
+  for _, item in ipairs(building:GetDescendants()) do
+    local kind = item:GetAttribute("Kind")
+]====],
+[====[
+  for index, item in ipairs(all) do
+    if index % 100 == 0 then BA.breath() end
+    local kind = item:GetAttribute("Kind")
+]====] },
+    { [====[
+  owner = owner or host
+  for _, item in ipairs(host:GetDescendants()) do
+    if item:IsA("Attachment") and item:GetAttribute("PortType") and string.sub(item.Name, 1, 5) == "Port_" then
+      local portType = item:GetAttribute("PortType")
+      into[#into + 1] = {
+        host = host, owner = owner, key = hostKey(owner), id = string.sub(item.Name, 6), attachment = item,
+        type = portType, role = item:GetAttribute("PortRole"), circuit = circuitOf(owner, portType),
+        rack = owner:GetAttribute("Kind") == "Rack", device = owner:GetAttribute("Intent") == "PowerIntent",
+      }
+    end
+  end
+]====],
+[====[
+  owner = owner or host
+  local ports = shapeOf(host, readParts).ports
+  if #ports == 0 then return end
+  local key, rack, device = hostKey(owner), owner:GetAttribute("Kind") == "Rack", owner:GetAttribute("Intent") == "PowerIntent"
+  local circuits = {}
+  for _, port in ipairs(ports) do
+    local circuit = circuits[port.type]
+    if circuit == nil then
+      circuit = circuitOf(owner, port.type) or false
+      circuits[port.type] = circuit
+    end
+    into[#into + 1] = { host = host, owner = owner, key = key, id = port.id, attachment = port.attachment, type = port.type, role = port.role,
+      circuit = circuit or nil, rack = rack, device = device }
+  end
+]====] },
+    { [====[
+  for _, model in ipairs(objects and objects:GetChildren() or {}) do
+    local entry = note(model, true)
+]====],
+[====[
+  for _, model in ipairs(objects and objects:GetChildren() or {}) do
+    BA.breath()
+    local entry = note(model, true)
+]====] },
+    { [====[
+        for _, child in ipairs(model:GetDescendants()) do
+          if child:IsA("Model") and child:GetAttribute("Uid") then note(child, false) end
+        end
+]====],
+[====[
+        -- (what sits in a machine changes only by being taken out or put in)
+        local shape = shapeOf(model, readParts)
+        if not shape.notes then
+          shape.notes = {}
+          for _, child in ipairs(shape.parts) do shape.notes[#shape.notes + 1] = note(child, false) end
+        else
+          for _, seated in ipairs(shape.notes) do W.byUid[seated.uid] = seated end
+        end
+        -- (worked out here, a few a frame, rather than all at once by whoever asks first)
+        local m = BA.machineOf(model)
+        if m and not rates[m] then BA.rate(m) BA.sockets(m) BA.summary(m) end
+]====] },
+    { [====[
+    for _, host in ipairs(F.hosts) do
+      if host.Parent then
+]====],
+[====[
+    for _, host in ipairs(F.hosts) do
+      BA.breath()
+      if host.Parent then
+]====] },
+    { [====[
+  local function readCable(cable, device)
+    local entry = { model = cable, uid = cable:GetAttribute("Uid"), type = cable:GetAttribute("PortType"), id = cable:GetAttribute("CableId"),
+      length = tonumber(cable:GetAttribute("Length")) or 12, fixed = cable:GetAttribute("Fixed") == true, ends = {}, device = device }
+    for _, plug in ipairs(cable:GetChildren()) do
+      if plug:GetAttribute("Kind") == "Plug" then
+        local port = plug:GetAttribute("Port")
+]====],
+[====[
+  -- (what a lead is never changes; where a plug sits does)
+  local function readLead(cable)
+    local shape = { uid = cable:GetAttribute("Uid"), type = cable:GetAttribute("PortType"), id = cable:GetAttribute("CableId"),
+      length = tonumber(cable:GetAttribute("Length")) or 12, fixed = cable:GetAttribute("Fixed") == true, plugs = {} }
+    for _, plug in ipairs(cable:GetChildren()) do
+      if plug:GetAttribute("Kind") == "Plug" then
+        shape.plugs[#shape.plugs + 1] = { model = plug, uid = plug:GetAttribute("Uid"), fits = plug:GetAttribute("Fits"),
+          intent = plug:GetAttribute("Intent") or "PowerIntent", type = plug:GetAttribute("PortType") or shape.type }
+      end
+    end
+    return shape
+  end
+  local function readCable(cable, device)
+    BA.breath()
+    local shape = shapeOf(cable, readLead)
+    local entry = { model = cable, uid = shape.uid, type = shape.type, id = shape.id, length = shape.length, fixed = shape.fixed, ends = {}, device = device }
+    for _, known in ipairs(shape.plugs) do
+      local plug = known.model
+      do
+        local port = plug:GetAttribute("Port")
+]====] },
+    { [====[
+        local p = { model = plug, uid = plug:GetAttribute("Uid"), state = plug:GetAttribute("State"), port = port, fits = plug:GetAttribute("Fits"),
+          intent = plug:GetAttribute("Intent") or "PowerIntent", type = plug:GetAttribute("PortType") or entry.type, cable = entry, pos = pivotOf(plug) }
+]====],
+[====[
+        local state = plug:GetAttribute("State")
+        -- (a plug in its port stays where it is)
+        if not known.pos or state ~= "Plugged" or known.port ~= port then known.pos, known.port = pivotOf(plug), state == "Plugged" and port or nil end
+        local p = { model = plug, uid = known.uid, state = state, port = port, fits = known.fits, intent = known.intent, type = known.type, cable = entry, pos = known.pos }
+]====] },
+    { [====[
+  for _, machine in ipairs(W.machines) do
+    if machine.racked then
+      for _, rack in ipairs(W.racks) do
+        if rack.bolted and rack.bay == machine.bay then
+          rack.rails[machine.rail] = machine
+          machine.rack = rack
+        end
+      end
+    end
+  end
+]====],
+[====[
+  local rackAt = {}
+  for _, rack in ipairs(W.racks) do
+    if rack.bolted and rack.bay then rackAt[rack.bay] = rack end
+  end
+  for _, machine in ipairs(W.machines) do
+    local rack = machine.racked and rackAt[machine.bay]
+    if rack then
+      rack.rails[machine.rail] = machine
+      machine.rack = rack
+    end
+  end
+]====] },
+    { [====[
+    if part.want then
+      BA.dueHit = nil
+      local ok, job = pcall(part.want)
+      B.identity()
+]====],
+[====[
+    if part.want then
+      BA.breath()
+      BA.dueHit = nil
+      local began = os.clock()
+      local ok, job = pcall(part.want)
+      B.identity()
+      local took = (os.clock() - began) * 1000
+      BA.load.parts[part.id] = math.max((BA.load.parts[part.id] or 0) * 0.98, took)
+]====] },
+    { [====[
+  while B.alive do
+    if BA.started and not BA.paused() then
+      local ok, moved = pcall(BA.chooseSite)
+]====],
+[====[
+  while B.alive do
+    BA.turn()
+    BA.load.spent = 0
+    if BA.started and not BA.paused() then
+      local ok, moved = pcall(BA.chooseSite)
+]====] },
+    { [====[
+        BA.idleSince = BA.idleSince or os.clock()
+        task.wait(0.25)
+]====],
+[====[
+        BA.idleSince = BA.idleSince or os.clock()
+        BA.turnOver()
+        BA.load.look = BA.load.spent * 1000
+        task.wait(math.clamp(BA.load.spent * 4, os.clock() - BA.idleSince > 10 and 0.5 or 0.25, 2))
+]====] },
+    { [====[
+    local m = machine.placed and not G.retired[machine.uid] and not G.oldMachine(machine) and BA.machineOf(machine.model)
+    if m then
+      local plan = G.target(m, stock, true)
+]====],
+[====[
+    local m = machine.placed and not G.retired[machine.uid] and not G.oldMachine(machine) and BA.machineOf(machine.model)
+    if m and not (machine.racked and G.standard(m).ok) then
+      local plan = G.target(m, stock, true)
+]====] },
+    { [====[
+  local found
+  local best = G.bestMode()
+  for _, machine in ipairs(W.machines) do
+]====],
+[====[
+  local found
+  local best = G.bestMode()
+  local any = false
+  for _, part in ipairs(W.loose) do
+    if part.state == "Loose" and FIT[part.kind] and part.id then any = true break end
+  end
+  if not any then return nil end
+  for _, machine in ipairs(W.machines) do
+]====] },
   },
 }

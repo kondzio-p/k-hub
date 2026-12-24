@@ -243,6 +243,7 @@ function B.unload()
   if not B.alive then return end
   pcall(Config.flush)
   B.alive = false
+  pcall(function() S.RunService:Set3dRenderingEnabled(true) end)
   for index = #owned, 1, -1 do
     local thing = owned[index]
     pcall(function()
@@ -489,7 +490,13 @@ function Section:note(spec)
   local holder = frame(self.body, { Name = "Note", Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, LayoutOrder = self.count * 10 })
   pad(holder, 5, 0, 5, 0)
   local text = paragraph(holder, "", 15, SOFT, REGULAR)
-  local api = { frame = holder }
+  -- (api.frame.Parent is what a part asks before it works its line out: nil while the tab is not the one looked at)
+  local seen, tab = {}, self.tab
+  setmetatable(seen, { __index = function(_, key)
+    if key == "Parent" and not Window.showing(tab) then return nil end
+    return holder[key]
+  end })
+  local api = { frame = seen }
   function api.set(value)
     value = tostring(value or "")
     if text.Text ~= value then text.Text = value end
@@ -627,6 +634,8 @@ end
 
 -- ---------------------------------------------------------------- open, close, build
 function Window.anyOpen() return Window.open end
+-- (is this tab the one looked at: what no one sees is not worked out)
+function Window.showing(tab) return Window.open and (tab == nil or tab == Window.current) end
 function Window.show(on)
   Window.open = on
   Window.root.Visible = on
@@ -794,6 +803,8 @@ local function always()
     if Config.get("hub.fps") > 0 then cap(Config.get("hub.fps")) end
     Config.on("hub.fps", cap)
   end
+  -- (the engine draws nothing of the world, only windows: most of what a phone or an emulator spends)
+  Config.on("hub.dark", function(on) pcall(function() S.RunService:Set3dRenderingEnabled(not on) end) end, true)
   -- the hub starts again in the server a teleport leads to (the first tries there may find no network)
   local queued = false
   local function follow()
@@ -853,6 +864,7 @@ local function settingsPage()
   run:toggle({ id = "hub.antiAfk", label = "Stay in the game", desc = "Stops the kick after 20 minutes without a click." })
   run:toggle({ id = "hub.rejoin", label = "Come back after a disconnect", desc = type(queue_on_teleport) == "function" and "Joins the game again and goes on. Not after a ban." or "Joins again, but this executor cannot start K-Hub there: put the line in its autoexecute." })
   if type(setfpscap) == "function" then run:slider({ id = "hub.fps", label = "Frame limit", desc = "0: none.", min = 0, max = 240, step = 5 }) end
+  run:toggle({ id = "hub.dark", label = "Do not draw the world", desc = "For farming unwatched: the game goes on, the screen stays empty. Far less load." })
   if type(queue_on_teleport) == "function" then run:toggle({ id = "hub.follow", label = "Start again after a teleport", desc = "When the game sends you to another server." }) end
   local other = page:section({ title = "Another game" })
   other:button({ label = "Scan this game", desc = "Reads how it is made into KHub_scan, for a new automation. Sends nothing.", text = "Scan", run = function()
@@ -891,6 +903,7 @@ local function boot()
   Config.define("hub.antiAfk", true)
   Config.define("hub.rejoin", true)
   Config.define("hub.fps", 0)
+  Config.define("hub.dark", false)
   Config.define("hub.follow", false)
   Config.define("hub.at", { x = 0.5, y = 0.5 })
   Config.define("hub.miniAt", { x = 0.5, y = 0.05 })
