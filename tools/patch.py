@@ -1083,6 +1083,9 @@ sub("""function G.wanted(W)
   local stock = G.stock(W)
   local out = BA.flightParts and BA.flightParts() or {}
 """)
+# the build menu sends the word first (Screen.Apps.Sites.Ask): with nil before it the server answers BadRequest, 15 times on 2026-12-28
+sub("""BA.call("BuildIntent", nil, "Crew", crew)""", """BA.call("BuildIntent", "Crew", crew)""")
+sub("""BA.call("BuildIntent", nil, "Start", crew)""", """BA.call("BuildIntent", "Start", crew)""")
 COMMIT_URL = f"https://raw.githubusercontent.com/Mrzaytoon/based-hub/{COMMIT}/BasedHub.lua"
 FROM, TO = "do -- buildai.lua\n", "do -- glorybound.lua\n"
 version = hashlib.sha256(repr(edits).encode()).hexdigest()[:8]

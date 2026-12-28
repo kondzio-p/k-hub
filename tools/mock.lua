@@ -417,14 +417,14 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
     DATA.Rocket.Range, DATA.Rocket.Flight, DATA.Rocket.Station = { Landing = { Phase = 0 } }, {}, { Bank = {} }
     cash = 1e12
     local first = R.next and X.rocketJob clock = clock + 70 local job = first() job.run() local sent = asked[#asked]
-    check("flight: the landing pad first", sent[1] == "BuildIntent" and sent[2] == nil and sent[3] == "Start" and sent[4] == 32 and sent[5] == "Landing") DATA.Rocket.Range.Landing.Phase = 1
+    check("flight: the landing pad first", sent[1] == "BuildIntent" and sent[2] == "Start" and sent[3] == 32 and sent[4] == "Landing") DATA.Rocket.Range.Landing.Phase = 1
     check("flight: practises the landing", step() == "Practice") DATA.Rocket.Flight.Practice = {}
     check("flight: buys the core kit", step() == "BuyCore") pallets = { Truss = 2, ServerModule = 3 }
     check("flight: loads it", step() == "CrewLoad Truss" and asked[#asked][4] == 2) pallets = {} for i = 1, 8 do v.Manifest[i] = { K = "Truss" } end
     check("flight: waits for computers, pad and practice", step() == nil) v.Computers = { 1, 2, 3 } check("flight: still waits", step() == nil)
     local waits = X.rocketWaits() check("status: what the launch waits for", waits[#waits] == "Rocket: the launch waits for the landing pad, landing practice")
-    has = true check("flight: not during the practice", step() == nil) DATA.Rocket.Flight.Practice, miss = nil, 0.1
-    v.Issues = { { Section = "Legs" } } check("flight: never with a known flaw", step() ~= "Move RollOut") v.Issues = {} R.wait = {}
+    has = true check("flight: not before 90 in 100", step() == nil) miss = 0.1 waits = X.rocketWaits() check("status: ready to go", not (waits[#waits] or ""):find("practice"))
+    v.Issues = { { Section = "Legs" } } check("flight: never with a known flaw", step() ~= "Move RollOut") v.Issues = {} R.wait = {} DATA.Rocket.Flight.Practice = nil check("flight: practises on past 90", step() == "Practice") DATA.Rocket.Flight.Practice = {}
     check("flight: rolls out", step() == "Move RollOut") for _, one in pairs(v.Sections) do one.At = "Pad" end
     check("flight: launches", step() == "Launch" and asked[#asked][1] == "FlightIntent") v.Flight = {} check("flight: nothing in the air", step() == nil) v.Flight = nil
     core, away, R.wait = true, true, {} check("flight: brings the booster in", step() == "Move Recover") away = false

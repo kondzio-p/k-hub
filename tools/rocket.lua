@@ -261,7 +261,7 @@ function R.build(s)
 end
 -- ---- the flight: the core kit aboard, the landing pad, practice, flight computers, the roll-out and the launch
 --   * CargoIntent("CrewLoad", kind, count), ("BuyCore"); FlightIntent("Practice"), ("Launch"), ("Refurbish"); RocketIntent("Fit") with a
---     hand-built node alone in the hands; BuildIntent(nil, "Start", crew, "Landing").
+--     hand-built node alone in the hands; BuildIntent("Start", crew, "Landing").
 --   * A flight computer is the cheapest node that starts: about $45K of parts. The case is kept out of the farm's own machines (BA.flightNode)
 --     and its parts out of the sale (BA.flightParts).
 R.CASE = "NodeN4"
@@ -410,11 +410,13 @@ function R.fly(s)
   -- the landing pad: without one the lower half of the rocket is lost
   local landing = type(range.Landing) == "table" and range.Landing or {}
   if not s.has.Landing and (tonumber(landing.Phase) or 0) == 0 and s.cash >= 15e9 and free("landing") then
-    return step("landing", "Start the landing pad", "BuildIntent", { nil, "Start", 32, "Landing", n = 4 }, { pause = 120, cost = 15e9, note = "Rocket: the landing pad is being built." })
+    return step("landing", "Start the landing pad", "BuildIntent", { "Start", 32, "Landing" }, { pause = 120, cost = 15e9, note = "Rocket: the landing pad is being built." })
   end
   local miss = F.Miss(F.Read(state), nil)
   local practising = type(state) == "table" and state.Practice ~= nil
-  if miss > 0.11 and not practising and free("practice") and F.CanPractice(state, { Compute = tonumber(B.LP:GetAttribute("Compute")) or 0 }) == true then
+  -- (it practises on to 98 in 100 by itself; the launch waits only for the first 90)
+  local ready = miss <= 0.11
+  if miss > 0.03 and not practising and free("practice") and F.CanPractice(state, { Compute = tonumber(B.LP:GetAttribute("Compute")) or 0 }) == true then
     return step("practice", "Practice the landing", "FlightIntent", { "Practice" }, { pause = 60, note = "Rocket: the computers practice the landing for 20 minutes." })
   end
   local M = BA.core("Manifest")
@@ -439,10 +441,10 @@ function R.fly(s)
     end
     local computer = R.computer(s)
     if computer then return computer end
-    if R.missing == 0 and s.has.Landing and not practising and aboard >= 8 and count == 0 and R.sound(s) and free("rollout") and RK.CanMove(v, "RollOut", s.ctx) then
+    if R.missing == 0 and s.has.Landing and ready and aboard >= 8 and count == 0 and R.sound(s) and free("rollout") and RK.CanMove(v, "RollOut", s.ctx) then
       return step("rollout", "Roll the rocket out", "RocketIntent", { "Move", "RollOut" }, { pause = 60, note = "Rocket: rolling out to the pad." })
     end
-  elseif onPad and not moving and aboard > 0 and not practising and free("launch") then
+  elseif onPad and not moving and aboard > 0 and ready and free("launch") then
     local ok, why, _, price = F.CanLaunch(v, state, { Now = s.now, Cash = s.cash })
     if ok then
       return step("launch", "Launch", "FlightIntent", { "Launch" }, { at = "LaunchConsole", gap = 4, pause = 300, cost = price, note = "Rocket: launch! " .. BA.cashText(price or 0) .. " of propellant." })
@@ -524,10 +526,15 @@ function X.rocketWaits()
     local need, save = {}, BA.data().Rocket
     if #s.v.Computers < R.COMPUTERS then need[#need + 1] = string.format("%d of %d flight computers", #s.v.Computers, R.COMPUTERS) end
     if not s.has.Landing then need[#need + 1] = "the landing pad" end
-    if type(save.Flight) == "table" and save.Flight.Practice then need[#need + 1] = "landing practice" end
+    local F = BA.core("Flight")
+    if F and F.Miss(F.Read(save.Flight), nil) > 0.11 then need[#need + 1] = "landing practice" end
+    local looks = 0
+    for _, one in pairs(s.v.Sections) do looks += math.max(0, R.LOOKS - one.Insp) end
+    if looks > 0 then need[#need + 1] = string.format("%d inspection%s", looks, looks == 1 and "" or "s") end
     if #s.v.Issues > 0 then need[#need + 1] = "fixes" end
     if s.RK.Moving(s.v, s.now) then need[#need + 1] = "the move" end
     if #need > 0 then list[#list + 1] = "Rocket: the launch waits for " .. table.concat(need, ", ") end
+    if R.refusal then list[#list + 1] = "Rocket: the game said no: " .. R.refusal end
   end
   return list
 end
