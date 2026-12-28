@@ -570,6 +570,22 @@ do -- the launch watched and the station visited
     check("station: is waited for, then visited", calls[#calls] == "CapsuleIntent Ride Down" and BA.site == "Desert") BA.call, task.wait, LP.attrs.OrbitShape = real, wait_, "newer" clock = clock + 700
   end
   BA.call = function() return false, "Electrician", "busy" end want().run() check("station: a refused ride leaves the farm where it was", BA.site == "Desert" and X.station.waitTill > clock and want() == nil)
+  do -- a wing out of reach (the server's words first, its code second): tried again closer
+    local was, n = BA.call, 0 BA.call = function() n = n + 1 if n < 3 then return false, "Go there yourself", "TooFar" end return true end
+    folded = { { Id = "S1" } } BA.racks.refused["wing/S1"] = nil local one = X.stationStep(W) one.run() check("station: a wing is tried again closer", n == 3) folded = {} BA.call = was
+  end
+  do -- a racked server without power: its leads out of the kit's boxes, then the switch
+    local runner, was = BA.runner, { BA.runner.sinkOf, BA.runner.inBoth, BA.runner.wire } local plugged = {}
+    runner.sinkOf = function() return {} end runner.inBoth = function(_, _, kind) return plugged[kind] == true end runner.wire = function(_, m, kind) plugged[kind] = true if plugged.Power and plugged.Net then m.need = "" end return true end
+    local lone = { uid = "z", id = "NodeGenZ", server = true, racked = true, rail = 1, bay = "A1", need = "NoPower" }
+    local V2 = { ports = {}, racks = {}, machines = { lone } }
+    local one = X.stationStep(V2) check("station: a server's power lead", one ~= nil and one.name:find("Power lead") ~= nil) one.run()
+    one = X.stationStep(V2) check("station: then its network lead", one.name:find("Network lead") ~= nil) one.run()
+    one = X.stationStep(V2) check("station: then it is switched on", one.name == "Switch a server on")
+    plugged, lone.need, lone.uid = {}, "NoPower", "z2" runner.wire = function() return false, "nolead" end X.stationStep(V2).run() X.stationStep(V2).run()
+    local none, unfinished = X.stationStep(V2) check("station: no lead, no hurry", none == nil and unfinished == true)
+    runner.sinkOf, runner.inBoth, runner.wire = was[1], was[2], was[3]
+  end
   LP.attrs.SiteLive, LP.attrs.OrbitOpen, LP.attrs.OrbitShape = live, nil, nil
   BA.call, BA.core, BA.goNear, BA.scan, BA.holding, BA.unpacked, BA.forgetSite, R.place, R.coreUp, X.broadcast, X.capsule, DATA.Rocket, workspace.GetServerTimeNow, B.root, BA.site, K.cordRack, K.plumbRack, K.uplink, K.rackNode, BA.powerOn, BA.pivotOf, X.stationNote = table.unpack(kept, 1, 22)
 end

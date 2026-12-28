@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "297e5b9f",
+  version = "92299b21",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part 297e5b9f
+-- khub part 92299b21
 local B = ...
 ]====],
-  size = 557790,
+  size = 559124,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -3401,7 +3401,7 @@ end
 --     the rocket up and the booster down). Without it the camera is turned to the pad. The farm waits for the two and a half minutes it takes.
 --   * The station is a third building (workspace.Orbit.Lots). It is worked in visits: the capsule up, the wings opened, the racks given
 --     power, coolant and network, the servers put on rails, and the capsule down again. The hall goes on earning meanwhile.
--- Read from the game's code (Balancing.Core.Capsule, StationOps, Orbit; Shared.Core.StationPlan, Capsule). Not seen live yet.
+-- Read from the game's code (Balancing.Core.Capsule, StationOps, Orbit; Shared.Core.StationPlan, Capsule) and seen live on 2026-12-29: the ride up took three minutes, the hall of 120 racks being packed first.
 X.view = { seen = nil }
 X.station = { on = false, waitTill = 0, visits = 0 }
 local VIEW = { Count = 30, After = 125 }
@@ -3552,8 +3552,13 @@ function X.stationStep(W)
         end
         K.refused["wing/" .. tostring(wing.Id)] = os.clock()
         if not part then V.refusal = "wing " .. tostring(wing.Id) .. ": its release is not there" return end
-        BA.goNear(part, 4, true)
-        local ok, value, text = BA.call("StationIntent", "Open", wing.Id)
+        local ok, value, text
+        for _, gap in ipairs({ 4, 2, 0.5 }) do
+          BA.goNear(part, gap, true)
+          task.wait(0.5)
+          ok, value, text = BA.call("StationIntent", "Open", wing.Id)
+          if ok or (value ~= "TooFar" and text ~= "TooFar") then break end
+        end
         if ok then BA.note("Station: wing " .. tostring(wing.Id) .. " opens.") task.wait(7) else V.refusal = "wing " .. tostring(wing.Id) .. ": " .. tostring(text or value) end
       end }
     end
@@ -3589,6 +3594,23 @@ function X.stationStep(W)
       if best then
         open = true
         if not refused(machine.uid, 20) then return { name = "Rack a server", run = function() K.rackNode(W, machine, best, rail) end } end
+      end
+    elseif isServer(machine) and machine.racked and not machine.running and machine.need ~= "" then
+      -- (each server takes a patch lead for power and one for network; the kit brings them in lead boxes)
+      local runner = BA.runner
+      for _, kind in ipairs({ "Power", "Net" }) do
+        local key = machine.uid .. "/lead" .. kind
+        if W.ports and runner.sinkOf(W, machine, kind) and not runner.inBoth(W, machine, kind) then
+          open = true
+          if not refused(key, 15) then
+            return { name = (kind == "Power" and "Power" or "Network") .. " lead for the server on rail " .. tostring(machine.rail), run = function()
+              K.refused[key] = os.clock()
+              local ok, why = runner.wire(W, machine, kind)
+              if ok then BA.note(string.format("Station: rail %s of rack %s has its %s lead.", tostring(machine.rail), tostring(machine.bay), kind == "Power" and "power" or "network"))
+              else V.refusal = kind .. " lead: " .. tostring(why) end
+            end }
+          end
+        end
       end
     elseif isServer(machine) and machine.racked and not machine.running and machine.need == "" and not refused(machine.uid .. "/on", 20) then
       return { name = "Switch a server on", run = function() K.refused[machine.uid .. "/on"] = os.clock() BA.powerOn(machine) end }
