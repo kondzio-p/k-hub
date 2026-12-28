@@ -955,6 +955,70 @@ sub("""  desert:button({ id = "buildai.siteReport",""", """  desert:toggle({ id 
   desert:button({ id = "buildai.siteReport",""")
 sub("""  for _, id in ipairs({ "codes", "crate", "move",""", """  for _, id in ipairs({ "missions", "frostShop", "season", "codes", "crate", "move",""")
 
+# after the update of 2026-12-28 (game version 966)
+# a string of lights comes in a box that is carried to a wall, never opened: left alone for good
+sub("""G.refused[box.uid] = os.clock() BA.note("Box: " .. tostring(why)) end""", """G.refused[box.uid] = os.clock() + (why == "DecorBox" and 1e6 or 0) if why ~= "DecorBox" then BA.note("Box: " .. tostring(why)) end end""")
+# the Z8 runs in orbit alone: never bought for a building
+sub("""  local item = BA.shop()[id]
+  if not item then return false end
+  local row = BA.row(id)
+  if row and (row.Exclusive""", """  if string.find(tostring(id), "GenZ", 1, true) then return false end
+  local item = BA.shop()[id]
+  if not item then return false end
+  local row = BA.row(id)
+  if row and (row.Exclusive""")
+# the hall complete (every bay a rack of the strongest nodes): what still lies on the floor only blocks deliveries
+sub("""function K.leftover(W)
+""", """function K.hallDone(W)
+  local G, D = BA.rigs, BA.desert
+  if BA.site ~= "Desert" or not (G and D) or D.freeBays() > 0 then return false end
+  local orders = B.LP:GetAttribute("StaffOrders")
+  if type(orders) == "string" and string.find(orders, '"State":"W', 1, true) then return false end
+  local best = G.bestNode()
+  local top, racks = best and G.nodeTf(best) or 0, 0
+  if top <= 0 then return false end
+  for _, rack in ipairs(W.racks) do
+    if rack.bay then
+      racks += 1
+      local nodes = 0
+      for _, node in pairs(rack.rails) do
+        nodes += 1
+        if (node.tf or 0) < top * 0.95 then return false end
+      end
+      if nodes < (rack.railCount or 4) then return false end
+    end
+  end
+  return racks > 0
+end
+function K.surplus(W)
+  if not K.hallDone(W) then K.doneAt = nil return nil end
+  K.doneAt = K.doneAt or os.clock()
+  if os.clock() - K.doneAt < 120 then return nil end
+  for _, machine in ipairs(W.machines) do
+    if machine.server and not machine.racked and machine.state == "Loose" and not BA.locked(machine) and not refusedRecently(machine.uid .. "/sell", 600) then return machine end
+  end
+  for _, rack in ipairs(W.racks) do
+    if not rack.bay and not rack.bolted and next(rack.rails) == nil and not BA.locked(rack) and not refusedRecently(rack.uid .. "/sell", 600) then return nil, rack end
+  end
+  return nil
+end
+function K.leftover(W)
+""")
+sub("""  if O.retire and BA.may("Sell") and due("leftover", 5) then
+""", """  if O.retire and BA.may("Sell") and due("surplus", 3) then
+    local node, rack = K.surplus(W)
+    if node then
+      return { score = 27, name = "Sell a node the hall has no place for", run = function()
+        if K.sellCase(W, node) then BA.note(string.format("Sold a spare %s: every bay is taken.", tostring(node.title or "node")))
+        else K.refused[node.uid .. "/sell"] = os.clock() end
+      end }
+    elseif rack then
+      return { score = 27, name = "Sell a rack the hall has no place for", run = function() K.sellRack(W, rack, "every bay is taken") end }
+    end
+  end
+  if O.retire and BA.may("Sell") and due("leftover", 5) then
+""")
+
 COMMIT_URL = f"https://raw.githubusercontent.com/Mrzaytoon/based-hub/{COMMIT}/BasedHub.lua"
 FROM, TO = "do -- buildai.lua\n", "do -- glorybound.lua\n"
 version = hashlib.sha256(repr(edits).encode()).hexdigest()[:8]

@@ -511,7 +511,7 @@ end
 -- ---- while the farm is being worked on: a report every two minutes, and the game's code once per game version. Files in the
 -- executor's own folder (KHub/, KHub_scan/), sent nowhere.
 BA.WATCH = { scan = "https://raw.githubusercontent.com/kondzio-p/k-hub/main/scan.lua",
-  words = "Balancing.Core,Shared.Core,Rocket,Program,Supplier,Flight,Cargo,Station,Orbit,Module,Season,Holiday,Remotes" }
+  words = ".", tag = "all" }
 function BA.logNow()
   if type(writefile) ~= "function" or not B.alive then return false end
   if BA.turn then BA.turn() end
@@ -523,10 +523,10 @@ end
 function BA.readVersion()
   if type(writefile) ~= "function" or type(readfile) ~= "function" or type(decompile) ~= "function" then return false end
   local version = tostring(game.PlaceVersion)
-  local fine, text = pcall(readfile, "KHub/code_version.txt")
+  local fine, text = pcall(readfile, "KHub/code_version_" .. BA.WATCH.tag .. ".txt")
   local seen, tries = string.match(fine and tostring(text) or "", "^(%d+) (%d+)")
   tries = seen == version and tonumber(tries) or 0
-  if tries >= 2 or not pcall(writefile, "KHub/code_version.txt", version .. " " .. (tries + 1)) then return false end
+  if tries >= 2 or not pcall(writefile, "KHub/code_version_" .. BA.WATCH.tag .. ".txt", version .. " " .. (tries + 1)) then return false end
   local env = type(getgenv) == "function" and getgenv() or _G
   local ok, why = pcall(function()
     local run = assert(loadstring(game:HttpGet(BA.WATCH.scan)))
@@ -538,7 +538,7 @@ function BA.readVersion()
   BA.note("New game version " .. version .. ": reading its code once.")
   while env.KHUB_SCANNING and B.alive do task.wait(1) end
   B.identity()
-  if B.alive then pcall(writefile, "KHub/code_version.txt", version .. " 2") end
+  if B.alive then pcall(writefile, "KHub/code_version_" .. BA.WATCH.tag .. ".txt", version .. " 2") end
   return true
 end
 

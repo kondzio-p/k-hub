@@ -293,10 +293,10 @@ do -- the report every two minutes and a new version's code
   local realLoad = loadstring
   game.HttpGet = function() return "scan" end
   loadstring = function() return function() runs = runs + 1 only = (getgenv and getgenv() or _G).KHUB_ONLY end end
-  check("code: a new version is read", BA.readVersion() == true and runs == 1 and only:find("Rocket") ~= nil)
+  check("code: a new version is read", BA.readVersion() == true and runs == 1 and only == ".")
   check("code: once", BA.readVersion() == false and runs == 1)
-  files["KHub/code_version.txt"] = "1 1" check("code: again after a crash", BA.readVersion() == true and runs == 2)
-  files["KHub/code_version.txt"] = "0 2" check("code: again after an update", BA.readVersion() == true and runs == 3)
+  files["KHub/code_version_all.txt"] = "1 1" check("code: again after a crash", BA.readVersion() == true and runs == 2)
+  files["KHub/code_version_all.txt"] = "0 2" check("code: again after an update", BA.readVersion() == true and runs == 3)
   decompile = nil check("code: not without decompile", BA.readVersion() == false)
   loadstring, writefile, readfile = realLoad, nil, nil
   ;(getgenv and getgenv() or _G).KHUB_ONLY = nil
@@ -337,6 +337,26 @@ do -- the season's missions and the Frost Shop
   RULES.Ends = now - 1 check("season over: nothing", step() == nil and X.season() == nil)
   check("season line", type(X.seasonLine()) == "string")
   BA.call, BA.bal, BA.shop, BA.row, BA.price, BA.buyable, BA.cable, BA.buy, BA.orderRoom, BA.cash, BA.rigs.O, DATA.Season, D.full = table.unpack(keepers, 1, 13)
+end
+do -- a complete hall sells what lies about
+  local G, K, D2 = BA.rigs, BA.racks, BA.desert
+  local kept = { G.bestNode, G.nodeTf, D2.freeBays, BA.locked, BA.site }
+  BA.site = "Desert" G.bestNode = function() return "NodeGenB" end G.nodeTf = function() return 51200 end BA.locked = function(e) return e.lock == true end
+  local free = 0 D2.freeBays = function() return free end
+  local r = { uid = "r1", bay = "A1", bolted = true, railCount = 4, rails = {} } for i = 1, 4 do r.rails[i] = { tf = 51200 } end
+  local spare, empty = { uid = "n1", server = true, state = "Loose" }, { uid = "r2", rails = {} }
+  local W = { racks = { r, empty }, machines = { { uid = "n0", server = true, state = "Loose", lock = true }, spare } }
+  local function find() K.surplus(W) clock = clock + 130 return K.surplus(W) end
+  check("surplus: a node with no bay left", find() == spare)
+  W.machines = {} local none, rack = find() check("surplus: then the empty rack", none == nil and rack == empty)
+  r.rails[2].tf = 25600 none, rack = find() check("surplus: nothing while a weaker node stands", none == nil and rack == nil) r.rails[2].tf = 51200
+  free = 1 none, rack = find() check("surplus: nothing while a bay is free", none == nil and rack == nil) free = 0
+  LP.attrs.StaffOrders = '[{"State":"Working"}]' none, rack = find() check("surplus: nothing while technicians build", rack == nil) LP.attrs.StaffOrders = nil
+  local shop, row, open = BA.shop, BA.row, BA.unlockOk
+  BA.shop = function() return { NodeGenZBuilt = {}, NodeGenBBuilt = {} } end BA.row = function() return {} end BA.unlockOk = function() return true end
+  check("orbit: no Z8 for a building", RealBuyable("NodeGenZBuilt") == false and RealBuyable("NodeGenBBuilt") == true)
+  BA.shop, BA.row, BA.unlockOk = shop, row, open
+  G.bestNode, G.nodeTf, D2.freeBays, BA.locked, BA.site = table.unpack(kept, 1, 5)
 end
 -- deliveries
 DATA.Economy.Orders = { { Id = "PatchNet", Count = 7, At = 1 } } check("delivery: waited for", BA.coming().PatchNet == 7)

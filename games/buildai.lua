@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "fc938c3e",
+  version = "d271bbb9",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part fc938c3e
+-- khub part d271bbb9
 local B = ...
 ]====],
-  size = 487567,
+  size = 489617,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -532,7 +532,7 @@ end
 -- ---- while the farm is being worked on: a report every two minutes, and the game's code once per game version. Files in the
 -- executor's own folder (KHub/, KHub_scan/), sent nowhere.
 BA.WATCH = { scan = "https://raw.githubusercontent.com/kondzio-p/k-hub/main/scan.lua",
-  words = "Balancing.Core,Shared.Core,Rocket,Program,Supplier,Flight,Cargo,Station,Orbit,Module,Season,Holiday,Remotes" }
+  words = ".", tag = "all" }
 function BA.logNow()
   if type(writefile) ~= "function" or not B.alive then return false end
   if BA.turn then BA.turn() end
@@ -544,10 +544,10 @@ end
 function BA.readVersion()
   if type(writefile) ~= "function" or type(readfile) ~= "function" or type(decompile) ~= "function" then return false end
   local version = tostring(game.PlaceVersion)
-  local fine, text = pcall(readfile, "KHub/code_version.txt")
+  local fine, text = pcall(readfile, "KHub/code_version_" .. BA.WATCH.tag .. ".txt")
   local seen, tries = string.match(fine and tostring(text) or "", "^(%d+) (%d+)")
   tries = seen == version and tonumber(tries) or 0
-  if tries >= 2 or not pcall(writefile, "KHub/code_version.txt", version .. " " .. (tries + 1)) then return false end
+  if tries >= 2 or not pcall(writefile, "KHub/code_version_" .. BA.WATCH.tag .. ".txt", version .. " " .. (tries + 1)) then return false end
   local env = type(getgenv) == "function" and getgenv() or _G
   local ok, why = pcall(function()
     local run = assert(loadstring(game:HttpGet(BA.WATCH.scan)))
@@ -559,7 +559,7 @@ function BA.readVersion()
   BA.note("New game version " .. version .. ": reading its code once.")
   while env.KHUB_SCANNING and B.alive do task.wait(1) end
   B.identity()
-  if B.alive then pcall(writefile, "KHub/code_version.txt", version .. " 2") end
+  if B.alive then pcall(writefile, "KHub/code_version_" .. BA.WATCH.tag .. ".txt", version .. " 2") end
   return true
 end
 
@@ -2552,5 +2552,76 @@ local function want()
   for _, id in ipairs({ "codes", "crate", "move",]====],
 [====[
   for _, id in ipairs({ "missions", "frostShop", "season", "codes", "crate", "move",]====] },
+    { [====[
+G.refused[box.uid] = os.clock() BA.note("Box: " .. tostring(why)) end]====],
+[====[
+G.refused[box.uid] = os.clock() + (why == "DecorBox" and 1e6 or 0) if why ~= "DecorBox" then BA.note("Box: " .. tostring(why)) end end]====] },
+    { [====[
+  local item = BA.shop()[id]
+  if not item then return false end
+  local row = BA.row(id)
+  if row and (row.Exclusive]====],
+[====[
+  if string.find(tostring(id), "GenZ", 1, true) then return false end
+  local item = BA.shop()[id]
+  if not item then return false end
+  local row = BA.row(id)
+  if row and (row.Exclusive]====] },
+    { [====[
+function K.leftover(W)
+]====],
+[====[
+function K.hallDone(W)
+  local G, D = BA.rigs, BA.desert
+  if BA.site ~= "Desert" or not (G and D) or D.freeBays() > 0 then return false end
+  local orders = B.LP:GetAttribute("StaffOrders")
+  if type(orders) == "string" and string.find(orders, '"State":"W', 1, true) then return false end
+  local best = G.bestNode()
+  local top, racks = best and G.nodeTf(best) or 0, 0
+  if top <= 0 then return false end
+  for _, rack in ipairs(W.racks) do
+    if rack.bay then
+      racks += 1
+      local nodes = 0
+      for _, node in pairs(rack.rails) do
+        nodes += 1
+        if (node.tf or 0) < top * 0.95 then return false end
+      end
+      if nodes < (rack.railCount or 4) then return false end
+    end
+  end
+  return racks > 0
+end
+function K.surplus(W)
+  if not K.hallDone(W) then K.doneAt = nil return nil end
+  K.doneAt = K.doneAt or os.clock()
+  if os.clock() - K.doneAt < 120 then return nil end
+  for _, machine in ipairs(W.machines) do
+    if machine.server and not machine.racked and machine.state == "Loose" and not BA.locked(machine) and not refusedRecently(machine.uid .. "/sell", 600) then return machine end
+  end
+  for _, rack in ipairs(W.racks) do
+    if not rack.bay and not rack.bolted and next(rack.rails) == nil and not BA.locked(rack) and not refusedRecently(rack.uid .. "/sell", 600) then return nil, rack end
+  end
+  return nil
+end
+function K.leftover(W)
+]====] },
+    { [====[
+  if O.retire and BA.may("Sell") and due("leftover", 5) then
+]====],
+[====[
+  if O.retire and BA.may("Sell") and due("surplus", 3) then
+    local node, rack = K.surplus(W)
+    if node then
+      return { score = 27, name = "Sell a node the hall has no place for", run = function()
+        if K.sellCase(W, node) then BA.note(string.format("Sold a spare %s: every bay is taken.", tostring(node.title or "node")))
+        else K.refused[node.uid .. "/sell"] = os.clock() end
+      end }
+    elseif rack then
+      return { score = 27, name = "Sell a rack the hall has no place for", run = function() K.sellRack(W, rack, "every bay is taken") end }
+    end
+  end
+  if O.retire and BA.may("Sell") and due("leftover", 5) then
+]====] },
   },
 }
