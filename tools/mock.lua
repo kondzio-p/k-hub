@@ -372,6 +372,7 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
   workspace.GetServerTimeNow = function() return 1000 end
   BA.call = function(remote, ...) asked[#asked + 1] = { remote, ... } return answer, answer and { Sample = {} } or "No", "no" end
   local function step() clock = clock + 70 local job = X.rocketJob() if job then job.run() local c = asked[#asked] return c[2] .. (c[3] and " " .. tostring(c[3]) or "") end return nil end
+  local looks, burns = R.LOOKS, R.BURNS R.LOOKS, R.BURNS = 2, { EngineFire = 2, UpperFire = 2 }
   check("rocket: not before it is open", X.rocketJob() == nil) LP.attrs.RocketOpen, LP.attrs.ChiefHired = true, 1
   conf["buildai.rocket"] = false check("rocket: not when switched off", step() == nil) conf["buildai.rocket"] = nil
   check("rocket: asks for quotes", step() == "Request Carbon")
@@ -395,6 +396,62 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
   do local real, n = BA.call, 0 BA.call = function() n = n + 1 if n == 1 then return false, "Go there yourself" end return true, { Sample = {} } end
     R.refusal = nil R.act({ key = "far", name = "Far", remote = "RocketIntent", args = { "Hand", "EngineBay", 1 }, at = "Spot_EngineBay" }) check("rocket: too far is tried again closer", n == 2 and R.refusal == nil) BA.call = real end
   v.Damaged.Stand, answer = true, false step() check("rocket: a refusal is shown and waited out", R.refusal ~= nil and X.rocketJob() == nil)
+  -- the flight, once all six stand on the floor
+  local G = BA.rigs
+  do
+    v.Damaged, v.Issues, v.Queue, v.Manifest, v.Computers = {}, {}, {}, {}, {} R.wait, R.refusal = {}, nil answer = true handed = true
+    rules.Sections = {} v.Sections = {}
+    for _, id in ipairs({ "EngineBay", "BoosterTanks", "Legs", "UpperStage", "Avionics", "PayloadBay" }) do
+      rules.Sections[#rules.Sections + 1] = { Id = id, Name = id } v.Sections[id] = { Done = 1, At = "Floor", Insp = 2, Fires = { EngineFire = 2, UpperFire = 2 } }
+    end
+    srules.SectionOrder = {} sup.Lots, sup.Visits, sup.Signed = {}, {}, { Carbon = "Good" }
+    LP.attrs.RocketFlightOpen, LP.attrs.Compute = true, 27e6
+    local has, core, miss, away = false, false, 0.4, false
+    local real = { BA.core, BA.bal, R.loose, R.computer, RK.CanMove }
+    BA.core = function(n) return ({ Range = { Has = function(_, p) return p ~= "Landing" or has end },
+      Flight = { Read = function(x) return x or {} end, Miss = function() return miss end, CanPractice = function() return true end, CanLaunch = function() return true, nil, nil, 10 end },
+      Manifest = { Slots = function() return v.Manifest end, CanAdd = function() return true end }, Orbit = { CoreKit = function() return { Price = 81 } end, Layout = function() return { Core = core } end } })[n] or real[1](n) end
+    RK.CanRefurbish = function() return false end RK.CanMove = function(_, m) return m == "RollOut" or m == "Recover" and away end
+    local pallets = {} R.loose = function() local n = 0 for _, c in pairs(pallets) do n = n + c end return pallets, n end
+    R.computer = function() return nil end
+    DATA.Rocket.Range, DATA.Rocket.Flight, DATA.Rocket.Station = { Landing = { Phase = 0 } }, {}, { Bank = {} }
+    cash = 1e12
+    local first = R.next and X.rocketJob clock = clock + 70 local job = first() job.run() local sent = asked[#asked]
+    check("flight: the landing pad first", sent[1] == "BuildIntent" and sent[2] == nil and sent[3] == "Start" and sent[4] == 32 and sent[5] == "Landing") DATA.Rocket.Range.Landing.Phase = 1
+    check("flight: practises the landing", step() == "Practice") DATA.Rocket.Flight.Practice = {}
+    check("flight: buys the core kit", step() == "BuyCore") pallets = { Truss = 2, ServerModule = 3 }
+    check("flight: loads it", step() == "CrewLoad Truss" and asked[#asked][4] == 2) pallets = {} for i = 1, 8 do v.Manifest[i] = { K = "Truss" } end
+    check("flight: waits for computers, pad and practice", step() == nil) v.Computers = { 1, 2, 3 } check("flight: still waits", step() == nil)
+    local waits = X.rocketWaits() check("status: what the launch waits for", waits[#waits] == "Rocket: the launch waits for the landing pad, landing practice")
+    has = true check("flight: not during the practice", step() == nil) DATA.Rocket.Flight.Practice, miss = nil, 0.1
+    v.Issues = { { Section = "Legs" } } check("flight: never with a known flaw", step() ~= "Move RollOut") v.Issues = {} R.wait = {}
+    check("flight: rolls out", step() == "Move RollOut") for _, one in pairs(v.Sections) do one.At = "Pad" end
+    check("flight: launches", step() == "Launch" and asked[#asked][1] == "FlightIntent") v.Flight = {} check("flight: nothing in the air", step() == nil) v.Flight = nil
+    core, away, R.wait = true, true, {} check("flight: brings the booster in", step() == "Move Recover") away = false
+    check("flight: nothing more is spent after the core", step() == nil)
+    -- the flight computer: kept apart, bought, put together and carried over
+    core = false v.Sections.Avionics.At = "Floor" v.Computers = {} BA.site = "Desert" R.missing = 3
+    check("computer: its case is kept out of the farm", BA.flightNode({ id = "NodeN4" }) and not BA.flightNode({ id = "NodeN4", racked = true }) and not BA.flightNode({ id = "NodeGenB" }))
+    check("computer: its parts are kept", BA.flightParts().CpuRidge == 6)
+    R.computer = real[4]
+    local old = { BA.W, G.stock, BA.sockets, BA.machineOf, BA.rate, BA.with, G.doFit, BA.take, BA.putDown, BA.buy, BA.orderRoom, BA.price }
+    local list, fits, buys, ready, took = {}, 0, {}, false, false
+    RK.CanFit = function() return true end
+    G.stock = function() return {} end BA.sockets = function() return list end BA.machineOf = function() return {} end BA.rate = function() return 0, 0, ready end
+    BA.with = function(_, path, id) return path == "Board" and id == "BoardTwin" and {} or nil end G.doFit = function(_, f) fits = fits + 1 return f.path == "Board" end
+    BA.take = function() took = true return true end BA.putDown = function() return true end BA.orderRoom = function() return 5 end BA.price = function() return 1 end
+    BA.buy = function(id, n) buys[id] = n return true end
+    BA.W = { lot = {}, covered = {}, loose = {}, flight = {} } R.wait = {}
+    for _ = 1, 8 do local one = R.computer({ v = v, RK = RK, rules = rules, now = 1, cash = 1e9 }) if one then one.run() end end
+    check("computer: buys three cases and their parts once", buys.NodeN4 == 3 and buys.CpuRidge == 6 and buys.PsuHot2400 == 6 and R.computer({ v = v, RK = RK, rules = rules, now = 1, cash = 1e9 }) == nil)
+    list = { { Path = "Board", Kind = "Motherboard" } } BA.W.flight = { { uid = "c", id = "NodeN4", state = "Loose", model = {}, pos = Vector3.new() } } BA.W.loose = { { uid = "b", id = "BoardTwin", state = "Loose" } }
+    R.computer({ v = v, RK = RK, rules = rules, now = 1, cash = 1e9 }).run() check("computer: seats the board", fits == 1)
+    ready = true R.computer({ v = v, RK = RK, rules = rules, now = 1, cash = 1e9 }).run() check("computer: carries the finished one over", took and asked[#asked][2] == "Fit")
+    BA.W, G.stock, BA.sockets, BA.machineOf, BA.rate, BA.with, G.doFit, BA.take, BA.putDown, BA.buy, BA.orderRoom, BA.price = table.unpack(old, 1, 12)
+    BA.core, BA.bal, R.loose, R.computer, RK.CanMove = table.unpack(real, 1, 5) R.missing = 0
+    LP.attrs.RocketFlightOpen, LP.attrs.Compute = nil, nil
+  end
+  R.LOOKS, R.BURNS = looks, burns
   BA.call, BA.core, BA.bal, BA.cash, BA.holding, workspace.GetServerTimeNow, DATA.Rocket, DATA.Staff, R.place, BA.goNear = table.unpack(kept, 1, 10)
   LP.attrs.RocketOpen, LP.attrs.ChiefHired = nil, nil
 end

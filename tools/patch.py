@@ -245,7 +245,7 @@ sub('''  desert:slider({ id = "buildai.crewMax",''', '''  desert:toggle({ id = "
   desert:toggle({ id = "buildai.crew", label = "Hire technicians", desc = "Up to four, while orders pile up. 2M a minute each.", default = false })
   desert:toggle({ id = "buildai.upgrade", label = "Upgrade racks", desc = "Hall full: older nodes swapped for the strongest.", default = false })
   desert:slider({ id = "buildai.crewMax",''')
-sub('''ArchitectIntent = { 3, 1 }, StaffIntent = { 3, 1 },''', '''ArchitectIntent = { 3, 1 }, FiberIntent = { 3, 1 }, SeasonIntent = { 3, 4 }, WorkshopIntent = { 4, 1 }, RocketIntent = { 2, 1 }, SupplierIntent = { 6, 4 }, StaffIntent = { 3, 1 },''')
+sub('''ArchitectIntent = { 3, 1 }, StaffIntent = { 3, 1 },''', '''ArchitectIntent = { 3, 1 }, FiberIntent = { 3, 1 }, SeasonIntent = { 3, 4 }, WorkshopIntent = { 4, 1 }, RocketIntent = { 2, 1 }, FlightIntent = { 1, 2 }, CargoIntent = { 1, 1 }, SupplierIntent = { 6, 4 }, StaffIntent = { 3, 1 },''')
 sub('''      if box.state == "Loose" and not box.enclosed and not covered[box.uid] and not (refusedAt''', '''      if box.contains ~= "FiberDrum" and box.state == "Loose" and not box.enclosed and not covered[box.uid] and not (refusedAt''')
 sub('''  X.savingFor = nil
   if not O.jobsAlways then return nil end
@@ -938,7 +938,7 @@ sub("""  if O.crate and due("crate", 20) then
 sub("""  free:toggle({ id = "buildai.crate", label = "Daily crate",""", """  free:toggle({ id = "buildai.missions", label = "Season missions", desc = "Orders the cheapest parts a mission asks for and sells them again. Swaps one it cannot do.", default = true })
   free:toggle({ id = "buildai.frostShop", label = "Frost crates", desc = "Spends saved Frostbytes on Frost crates. Never Robux.", default = true })
   free:toggle({ id = "buildai.workshop", label = "Santa's Workshop", desc = "Short visits while the hall has nothing to do. Paid in Cheer alone.", default = true })
-  free:toggle({ id = "buildai.rocket", label = "Rocket", desc = "Picks suppliers, orders materials, hires engineers, builds, inspects and tests. Costs about $300B.", default = true })
+  free:toggle({ id = "buildai.rocket", label = "Rocket", desc = "Picks suppliers, orders materials, hires engineers, builds, tests and launches the station core. Costs about $450B.", default = true })
   local rocketLine = free:note({ icon = "info", text = "" })
   Motion.every(function()
     if rocketLine.frame.Parent and Window.anyOpen() then rocketLine.set(X.rocketLine()) end
@@ -1068,6 +1068,21 @@ local function work()
 sub('''      local job = pick()
 ''', '''      local job = not BA.settling(W) and pick() or nil
 ''')
+# the flight computers: their cases stay out of the farm's machines, their parts out of the sale
+sub("""        W.machines[#W.machines + 1] = entry
+""", """        if BA.flightNode and BA.flightNode(entry) then W.flight = W.flight or {} W.flight[#W.flight + 1] = entry else W.machines[#W.machines + 1] = entry end
+""")
+sub("""  local wanted = G.reserved(W)
+""", """  local wanted = G.reserved(W)
+  for id in pairs(BA.flightParts and BA.flightParts() or {}) do wanted[id] = true end
+""")
+sub("""function G.wanted(W)
+  local stock = G.stock(W)
+  local out = {}
+""", """function G.wanted(W)
+  local stock = G.stock(W)
+  local out = BA.flightParts and BA.flightParts() or {}
+""")
 COMMIT_URL = f"https://raw.githubusercontent.com/Mrzaytoon/based-hub/{COMMIT}/BasedHub.lua"
 FROM, TO = "do -- buildai.lua\n", "do -- glorybound.lua\n"
 version = hashlib.sha256(repr(edits).encode()).hexdigest()[:8]

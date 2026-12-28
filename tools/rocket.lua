@@ -8,6 +8,9 @@
 --   * A supplier is judged by what the player is shown alone: price, papers, sample and answers, against the odds the game's own tables give.
 X.rk = { wait = {}, marks = {}, spent = 0 }
 local R = X.rk
+-- (four looks cost engineers' time alone and lift a flight from about 75 to over 80 in 100; the whole rocket's static fire can lose all of it
+-- and gains less than that, so it is left out)
+R.LOOKS, R.BURNS = 4, { EngineFire = 4, UpperFire = 2 }
 local CLASSES = { "Good", "Fair", "Shoddy", "BaitSwitch", "Counterfeit" }
 function R.read()
   local RK, SU, CR, data = BA.core("Rocket"), BA.core("Suppliers"), BA.core("Crew"), BA.data()
@@ -221,7 +224,7 @@ function R.build(s)
     end
     for _, section in ipairs(rules.Sections) do
       local one = v.Sections[section.Id]
-      if one and one.Done > 0 and one.At == "Floor" and one.Insp < 2 and queued(v, "Inspect", section.Id) == 0 and free("inspect" .. section.Id) then
+      if one and one.Done > 0 and one.At == "Floor" and one.Insp < R.LOOKS and queued(v, "Inspect", section.Id) == 0 and free("inspect" .. section.Id) then
         return step("inspect" .. section.Id, "Inspect " .. section.Id, "RocketIntent", { "Inspect", section.Id })
       end
     end
@@ -246,17 +249,215 @@ function R.build(s)
       for _, issue in ipairs(v.Issues) do clean = clean and issue.Section ~= id end
       for _, item in ipairs(v.Queue) do clean = clean and item.Section ~= id end
       local burns = one.Fires[fire] or 0
-      if one.At == "Floor" and clean and burns < 2 and free("stand" .. id) and RK.CanMove(v, "ToStand", s.ctx, id) then
+      if one.At == "Floor" and clean and burns < R.BURNS[fire] and free("stand" .. id) and RK.CanMove(v, "ToStand", s.ctx, id) then
         return step("stand" .. id, "Take " .. id .. " to the test stand", "RocketIntent", id == "EngineBay" and { "Move", "ToStand" } or { "Move", "ToStand", id })
-      elseif one.At == "Stand" and clean and burns < 2 and free(fire) and RK.CanFire(v, fire, s.ctx) and R.place(rules.Tests[fire].Console) then
+      elseif one.At == "Stand" and clean and burns < R.BURNS[fire] and free(fire) and RK.CanFire(v, fire, s.ctx) and R.place(rules.Tests[fire].Console) then
         return step(fire, "Test fire: " .. id, "RocketIntent", { "Fire", fire }, { at = rules.Tests[fire].Console, gap = 4, cost = rules.Tests[fire].Price, pause = 60, note = "Rocket: test fire of the " .. (id == "EngineBay" and "engine bay" or "upper stage") .. "." })
-      elseif one.At == "Stand" and burns >= 2 and free("floor" .. id) and RK.CanMove(v, "ToFloor", s.ctx, id) then
+      elseif one.At == "Stand" and burns >= R.BURNS[fire] and free("floor" .. id) and RK.CanMove(v, "ToFloor", s.ctx, id) then
         return step("floor" .. id, "Bring " .. id .. " back", "RocketIntent", id == "EngineBay" and { "Move", "ToFloor" } or { "Move", "ToFloor", id })
       end
     end
   end
 end
-function R.next(s) return R.supply(s) or R.hire(s) or R.build(s) end
+-- ---- the flight: the core kit aboard, the landing pad, practice, flight computers, the roll-out and the launch
+--   * CargoIntent("CrewLoad", kind, count), ("BuyCore"); FlightIntent("Practice"), ("Launch"), ("Refurbish"); RocketIntent("Fit") with a
+--     hand-built node alone in the hands; BuildIntent(nil, "Start", crew, "Landing").
+--   * A flight computer is the cheapest node that starts: about $45K of parts. The case is kept out of the farm's own machines (BA.flightNode)
+--     and its parts out of the sale (BA.flightParts).
+R.CASE = "NodeN4"
+R.PARTS = { { "BoardTwin", 1 }, { "CpuRidge", 2 }, { "Ram128", 1 }, { "GpuDatacenter", 1 }, { "DriveSled", 1 }, { "PsuHot2400", 2 }, { "FanModule", 1 } }
+R.COMPUTERS = 3
+function BA.flightNode(entry)
+  if entry.id ~= R.CASE or entry.racked or entry.locked or BA.site ~= "Desert" or BA.help or Config.get("buildai.rocket") == false then return false end
+  -- (not looked at the rocket yet: left alone until it is known)
+  if R.missing == nil then return B.LP:GetAttribute("RocketOpen") == true end
+  return R.missing > 0
+end
+function BA.flightParts()
+  local out = {}
+  if BA.site ~= "Desert" or BA.help or Config.get("buildai.rocket") == false or (R.missing or 0) < 1 then return out end
+  for _, part in ipairs(R.PARTS) do out[part[1]] = part[2] * R.missing end
+  return out
+end
+-- the pallets standing free on the plot, by kind
+function R.loose()
+  local out, total, station = {}, 0, BA.bal("Station")
+  local kinds = {}
+  for kind, id in pairs(station and station.PartIds or {}) do kinds[id] = kind end
+  local lot = BA.desert.lot()
+  local objects = lot and lot:FindFirstChild("Objects")
+  for _, thing in ipairs(objects and objects:GetChildren() or {}) do
+    local kind = kinds[thing:GetAttribute("PartId") or ""]
+    if kind and kind ~= "Client" and thing:GetAttribute("Holder") == nil and thing:GetAttribute("ForkBy") == nil and thing:GetAttribute("RidesOn") == nil and thing:GetAttribute("OnCart") == nil then
+      out[kind] = (out[kind] or 0) + 1
+      total += 1
+    end
+  end
+  return out, total
+end
+-- the core of the station is in orbit
+function R.coreUp()
+  local data, O = BA.data(), BA.core("Orbit")
+  local station = data and data.Rocket and data.Rocket.Station
+  if type(station) ~= "table" or not O then return false end
+  local ok, layout = pcall(O.Layout, station.Bank)
+  return ok and type(layout) == "table" and layout.Core == true
+end
+local function seated(machine)
+  local out = {}
+  for _, socket in ipairs(BA.sockets(machine)) do
+    if socket.Part then out[socket.Part.Id] = (out[socket.Part.Id] or 0) + 1 end
+  end
+  return out
+end
+function R.boots(entry)
+  local m = BA.machineOf(entry.model)
+  if not m then return false end
+  local _, _, boots = BA.rate(m)
+  return boots == true
+end
+-- the next thing to do for a flight computer
+function R.computer(s)
+  local v, W, G = s.v, BA.W, BA.rigs
+  if R.missing < 1 or not (W and W.lot and G) or BA.site ~= "Desert" or s.RK.CanFit(v, s.now) ~= true then return nil end
+  local cases = W.flight or {}
+  for _, entry in ipairs(cases) do
+    if entry.state == "Loose" and not W.covered[entry.uid] and R.boots(entry) and free("fit" .. entry.uid) then
+      return { key = "fit" .. entry.uid, name = "Fit a flight computer", run = function()
+        local home = entry.pos
+        if not BA.take(entry) then R.wait["fit" .. entry.uid] = os.clock() + 60 return end
+        R.act(step("fit" .. entry.uid, "Fit a flight computer", "RocketIntent", { "Fit" }, { at = string.format(s.rules.Places.Floor, "Avionics"), gap = 10, note = "Rocket: a flight computer is in." }))
+        -- (never left lying at the range: back home with it)
+        if BA.holding() then
+          if home then BA.goNear(home, 4, true) end
+          BA.putDown(home)
+        end
+      end }
+    end
+  end
+  for _, entry in ipairs(cases) do
+    local m = entry.state == "Loose" and not W.covered[entry.uid] and BA.machineOf(entry.model)
+    if m and not R.boots(entry) then
+      local have = seated(m)
+      for _, part in ipairs(R.PARTS) do
+        if (have[part[1]] or 0) < part[2] then
+          for _, loose in ipairs(W.loose) do
+            if loose.id == part[1] and loose.state == "Loose" and not loose.enclosed and not W.covered[loose.uid] and not (G.refused[loose.uid] and os.clock() - G.refused[loose.uid] < 30) then
+              for _, socket in ipairs(BA.sockets(m)) do
+                if not socket.Part and BA.with(m, socket.Path, part[1]) then
+                  return { key = "seat", name = "Build a flight computer", run = function() G.doFit(W, { part = loose, machine = entry, path = socket.Path }) end }
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  -- what is still to buy, for all of them at once
+  if not free("parts") then return nil end
+  local stock, need = G.stock(W), {}
+  for _, entry in ipairs(cases) do
+    local m = BA.machineOf(entry.model)
+    for id, n in pairs(m and seated(m) or {}) do stock[id] = (stock[id] or 0) + n end
+  end
+  local short = R.missing - #cases - (stock[R.CASE] or 0)
+  if short > 0 then need[#need + 1] = { R.CASE, short } end
+  for _, part in ipairs(R.PARTS) do
+    short = part[2] * R.missing - (stock[part[1]] or 0)
+    if short > 0 then need[#need + 1] = { part[1], short } end
+  end
+  for _, one in ipairs(need) do
+    if free("buy" .. one[1]) and BA.orderRoom() > 0 and BA.price(one[1]) * one[2] <= s.cash then
+      return { key = "buy" .. one[1], name = "Buy flight computer parts", run = function()
+        local ok, why, text = BA.buy(one[1], one[2])
+        R.wait["buy" .. one[1]] = os.clock() + (ok and 90 or 60)
+        if ok then R.refusal = nil BA.note(string.format("Rocket: %d x %s ordered for the flight computers.", one[2], BA.name(one[1])))
+        else R.refusal = "Flight computer part " .. one[1] .. ": " .. tostring(text or why) end
+      end }
+    end
+  end
+end
+-- everything on the floor is built, looked over and mended
+function R.sound(s)
+  local v = s.v
+  if #v.Issues > 0 or #v.Queue > 0 or v.Fire then return false end
+  for _, section in ipairs(s.rules.Sections) do
+    local one = v.Sections[section.Id]
+    if not one or one.Done <= 0 or one.At ~= "Floor" or one.Insp < R.LOOKS then return false end
+    if section.Id == "EngineBay" and (one.Fires.EngineFire or 0) < R.BURNS.EngineFire or section.Id == "UpperStage" and (one.Fires.UpperFire or 0) < R.BURNS.UpperFire then return false end
+  end
+  return true
+end
+function R.fly(s)
+  local RK, F, v = s.RK, BA.core("Flight"), s.v
+  local save = BA.data().Rocket
+  if not F or s.ctx.Flight ~= true or v.Flight or v.Fire then return nil end
+  local state, range = save.Flight, type(save.Range) == "table" and save.Range or {}
+  local moving = RK.Moving(v, s.now)
+  -- the booster came home: brought in and made good again
+  if not moving and free("recover") and RK.CanMove(v, "Recover", s.ctx) then
+    return step("recover", "Bring the booster in", "RocketIntent", { "Move", "Recover" }, { pause = 30, note = "Rocket: the booster is on its way back in." })
+  end
+  if s.coreUp then return nil end
+  local okR, _, _, refurbish = RK.CanRefurbish(v, s.ctx)
+  if okR and (refurbish or 0) <= s.cash and free("refurbish") then
+    return step("refurbish", "Refurbish the booster", "FlightIntent", { "Refurbish" }, { pause = 30, cost = refurbish, note = "Rocket: the booster is being refurbished." })
+  end
+  local built = 0
+  for _, one in pairs(v.Sections) do if one.Done > 0 then built += 1 end end
+  if built < 6 then return nil end
+  -- the landing pad: without one the lower half of the rocket is lost
+  local landing = type(range.Landing) == "table" and range.Landing or {}
+  if not s.has.Landing and (tonumber(landing.Phase) or 0) == 0 and s.cash >= 15e9 and free("landing") then
+    return step("landing", "Start the landing pad", "BuildIntent", { nil, "Start", 32, "Landing", n = 4 }, { pause = 120, cost = 15e9, note = "Rocket: the landing pad is being built." })
+  end
+  local miss = F.Miss(F.Read(state), nil)
+  local practising = type(state) == "table" and state.Practice ~= nil
+  if miss > 0.11 and not practising and free("practice") and F.CanPractice(state, { Compute = tonumber(B.LP:GetAttribute("Compute")) or 0 }) == true then
+    return step("practice", "Practice the landing", "FlightIntent", { "Practice" }, { pause = 60, note = "Rocket: the computers practice the landing for 20 minutes." })
+  end
+  local M = BA.core("Manifest")
+  local aboard, waiting = #M.Slots(v), 0
+  for _, item in ipairs(v.Queue) do if item.Kind == "Load" then waiting += #(item.Pallets or {}) end end
+  local loose, count = R.loose()
+  local onPad = v.Sections.EngineBay.At == "Pad"
+  if not onPad and not moving then
+    local room = 8 - aboard - waiting
+    for _, kind in ipairs({ "Truss", "Solar", "Radiator", "ServerModule" }) do
+      local n = math.min(loose[kind] or 0, room)
+      if n > 0 and #v.Queue < s.rules.Queue.Max and s.team.Count > 0 and free("load" .. kind) and M.CanAdd(v, kind, n) then
+        return step("load" .. kind, "Load " .. kind, "CargoIntent", { "CrewLoad", kind, n }, { pause = 20, note = string.format("Rocket: %d x %s goes aboard.", n, kind) })
+      end
+    end
+    if aboard + waiting + count == 0 and free("core") then
+      local ok, kit = pcall(BA.core("Orbit").CoreKit)
+      local price = ok and type(kit) == "table" and tonumber(kit.Price) or 0
+      if price > 0 and price <= s.cash then
+        return step("core", "Buy the station's core kit", "CargoIntent", { "BuyCore" }, { pause = 120, cost = price, note = "Rocket: the station's core kit is bought, " .. BA.cashText(price) .. "." })
+      end
+    end
+    local computer = R.computer(s)
+    if computer then return computer end
+    if R.missing == 0 and s.has.Landing and not practising and aboard >= 8 and count == 0 and R.sound(s) and free("rollout") and RK.CanMove(v, "RollOut", s.ctx) then
+      return step("rollout", "Roll the rocket out", "RocketIntent", { "Move", "RollOut" }, { pause = 60, note = "Rocket: rolling out to the pad." })
+    end
+  elseif onPad and not moving and aboard > 0 and not practising and free("launch") then
+    local ok, why, _, price = F.CanLaunch(v, state, { Now = s.now, Cash = s.cash })
+    if ok then
+      return step("launch", "Launch", "FlightIntent", { "Launch" }, { at = "LaunchConsole", gap = 4, pause = 300, cost = price, note = "Rocket: launch! " .. BA.cashText(price or 0) .. " of propellant." })
+    elseif why == "PadDamaged" then
+      return free("rollback") and step("rollback", "Roll the rocket back", "RocketIntent", { "Move", "RollBack" }, { pause = 60 }) or nil
+    end
+  end
+end
+-- (once the core is in orbit nothing more is spent on the next rocket)
+function R.next(s)
+  s.coreUp = R.coreUp()
+  R.missing = s.coreUp and 0 or s.v.Sections.Avionics and math.max(0, R.COMPUTERS - #s.v.Computers) or 0
+  if s.coreUp then return R.fly(s) end
+  return R.supply(s) or R.hire(s) or R.build(s) or R.fly(s)
+end
 function R.act(s)
   R.doing = s.name
   if s.at then
@@ -264,7 +465,7 @@ function R.act(s)
     if not where then R.wait[s.key] = os.clock() + 60 return end
     BA.goNear(where, s.gap or 4, true)
   end
-  local ok, value, text = BA.call(s.remote, table.unpack(s.args))
+  local ok, value, text = BA.call(s.remote, table.unpack(s.args, 1, s.args.n or #s.args))
   -- (the server still saw the body where it was: closer, a moment for it to arrive, once more)
   if not ok and s.at and (value == "TooFar" or value == "Go there yourself" or text == "Go there yourself") then
     local where = R.place(s.at)
@@ -293,7 +494,10 @@ function X.rocketJob()
   if not one or BA.holding() then return nil end
   return { score = 28, name = "Rocket: " .. one.name, run = function()
     BA.noJudge = true
-    R.act(one)
+    if one.run then
+      R.doing = one.name
+      one.run()
+    else R.act(one) end
   end }
 end
 -- What the rocket waits for, for the Status page: the lots on their way or being checked, and the engineers' work.
@@ -311,6 +515,20 @@ function X.rocketWaits()
   if checking > 0 then list[#list + 1] = string.format("Rocket: %d lot%s being checked", checking, checking == 1 and "" or "s") end
   local head = s.v.Queue[1]
   if head then list[#list + 1] = string.format("Rocket: the engineers are on %s %s%s", string.lower(tostring(head.Kind)), tostring(head.Section or head.What or ""), #s.v.Queue > 1 and string.format(", %d more after it", #s.v.Queue - 1) or "") end
+  -- what the launch still waits for
+  local built = 0
+  for _, one in pairs(s.v.Sections) do if one.Done > 0 then built += 1 end end
+  if R.coreUp() then list[#list + 1] = "Rocket: the station's core is in orbit; the station itself is yours for now"
+  elseif s.v.Flight then list[#list + 1] = "Rocket: in flight"
+  elseif built == 6 then
+    local need, save = {}, BA.data().Rocket
+    if #s.v.Computers < R.COMPUTERS then need[#need + 1] = string.format("%d of %d flight computers", #s.v.Computers, R.COMPUTERS) end
+    if not s.has.Landing then need[#need + 1] = "the landing pad" end
+    if type(save.Flight) == "table" and save.Flight.Practice then need[#need + 1] = "landing practice" end
+    if #s.v.Issues > 0 then need[#need + 1] = "fixes" end
+    if s.RK.Moving(s.v, s.now) then need[#need + 1] = "the move" end
+    if #need > 0 then list[#list + 1] = "Rocket: the launch waits for " .. table.concat(need, ", ") end
+  end
   return list
 end
 function X.rocketLine()
@@ -323,5 +541,5 @@ function X.rocketLine()
   local head = s.v.Queue[1]
   return string.format("Rocket: %d of 6 sections  ·  suppliers %d of 4  ·  lots %d here, %d on the way  ·  engineers %d%s%s%s", built, signed, stock, coming, s.team.Count,
     head and ("  ·  now: " .. head.Kind .. " " .. tostring(head.Section or head.What or "")) or "", R.spent > 0 and ("  ·  spent " .. BA.cashText(R.spent)) or "", R.refusal and ("  ·  last: " .. R.refusal) or "")
-    .. (built == 6 and "  ·  next: flight computers and the launch are yours for now" or "")
+    .. (built == 6 and string.format("  ·  %d of %d flight computers", #s.v.Computers, R.COMPUTERS) or "")
 end
