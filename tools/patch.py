@@ -924,6 +924,37 @@ sub("""  local found
   for _, machine in ipairs(W.machines) do
 """)
 
+# the season's missions and the Frost Shop (season.lua)
+sub("""local function want()
+  local O = X.O
+""", (root / "tools/season.lua").read_text(encoding="utf-8") + """local function want()
+  local O = X.O
+""")
+sub("""  if O.crate and due("crate", 20) then
+""", """  local seasonJob = X.seasonJob() or X.frostJob()
+  if seasonJob then return seasonJob end
+  if (O.crate or X.crateMission()) and due("crate", 20) then
+""")
+sub("""  free:toggle({ id = "buildai.crate", label = "Daily crate",""", """  free:toggle({ id = "buildai.missions", label = "Season missions", desc = "Orders the cheapest parts a mission asks for and sells them again. Swaps one it cannot do.", default = true })
+  free:toggle({ id = "buildai.frostShop", label = "Frost crates", desc = "Spends saved Frostbytes on Frost crates. Never Robux.", default = true })
+  local seasonLine = free:note({ icon = "info", text = "" })
+  Motion.every(function()
+    if seasonLine.frame.Parent and Window.anyOpen() then seasonLine.set(X.seasonLine()) end
+  end, 3, "buildai.seasonLine")
+  free:toggle({ id = "buildai.crate", label = "Daily crate",""")
+
+# a report every two minutes and each new game version's code, while the farm is being worked on
+sub("""  desert:button({ id = "buildai.siteReport",""", """  desert:toggle({ id = "buildai.autoReport", label = "Report every 2 minutes", desc = "Writes KHub/desert_report.txt. Sent nowhere.", default = true })
+  Motion.every(function()
+    if Config.get("buildai.autoReport") ~= false then BA.logNow() end
+  end, 1 / 120, "buildai.autoReport")
+  desert:toggle({ id = "buildai.readCode", label = "Read new game versions", desc = "Once per update, so the farm can be fixed for it.", default = true })
+  task.delay(45, function()
+    if B.alive and Config.get("buildai.readCode") ~= false then BA.readVersion() end
+  end)
+  desert:button({ id = "buildai.siteReport",""")
+sub("""  for _, id in ipairs({ "codes", "crate", "move",""", """  for _, id in ipairs({ "missions", "frostShop", "season", "codes", "crate", "move",""")
+
 COMMIT_URL = f"https://raw.githubusercontent.com/Mrzaytoon/based-hub/{COMMIT}/BasedHub.lua"
 FROM, TO = "do -- buildai.lua\n", "do -- glorybound.lua\n"
 version = hashlib.sha256(repr(edits).encode()).hexdigest()[:8]

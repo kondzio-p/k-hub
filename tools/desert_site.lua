@@ -332,7 +332,10 @@ end
 -- player's own name and id are left out of it, and nothing is sent anywhere: it is one file in the executor's workspace.
 function BA.siteReport()
   local out = {}
-  local function add(text) out[#out + 1] = text end
+  local function add(text)
+    out[#out + 1] = text
+    if BA.breath then BA.breath() end
+  end
   local function dump(value, depth, seen)
     local kind = type(value)
     if kind ~= "table" then return kind == "string" and string.format("%q", value) or tostring(value) end
@@ -407,6 +410,11 @@ function BA.siteReport()
   local data = BA.data() or {}
   add("handbuilt " .. dump(data.HandBuilt or {}, 2, {}))
   add("desert save " .. dump(type(data.Sites) == "table" and data.Sites.Desert or {}, 5, {}))
+  for key, part in pairs(data) do
+    if type(key) == "string" and type(part) == "table" and (key:find("Rocket") or key:find("Suppl") or key:find("Flight") or key:find("Range") or key:find("Cargo") or key == "Season" or key == "Staff") then
+      add("save " .. key .. " " .. dump(part, 6, {}))
+    end
+  end
   add("player attributes " .. attributes(B.LP))
   local lot = BA.ownLot("Desert")
   if lot then
@@ -498,5 +506,39 @@ function BA.darkRow(W)
     if machine.racked and not machine.running and BA.fiberCase(machine.id) and not BA.bayLit(machine.bay) then return string.match(tostring(machine.bay), "^%a+") end
   end
   return nil
+end
+
+-- ---- while the farm is being worked on: a report every two minutes, and the game's code once per game version. Files in the
+-- executor's own folder (KHub/, KHub_scan/), sent nowhere.
+BA.WATCH = { scan = "https://raw.githubusercontent.com/kondzio-p/k-hub/main/scan.lua",
+  words = "Balancing.Core,Shared.Core,Rocket,Program,Supplier,Flight,Cargo,Season,Holiday,Remotes" }
+function BA.logNow()
+  if type(writefile) ~= "function" or not B.alive then return false end
+  if BA.turn then BA.turn() end
+  local ok, text = pcall(BA.siteReport)
+  B.identity()
+  return ok and (pcall(writefile, "KHub/desert_report.txt", text))
+end
+-- A version is read at most twice: a scan the game did not survive must not start again on every join.
+function BA.readVersion()
+  if type(writefile) ~= "function" or type(readfile) ~= "function" or type(decompile) ~= "function" then return false end
+  local version = tostring(game.PlaceVersion)
+  local fine, text = pcall(readfile, "KHub/code_version.txt")
+  local seen, tries = string.match(fine and tostring(text) or "", "^(%d+) (%d+)")
+  tries = seen == version and tonumber(tries) or 0
+  if tries >= 2 or not pcall(writefile, "KHub/code_version.txt", version .. " " .. (tries + 1)) then return false end
+  local env = type(getgenv) == "function" and getgenv() or _G
+  local ok, why = pcall(function()
+    local run = assert(loadstring(game:HttpGet(BA.WATCH.scan)))
+    env.KHUB_ONLY = BA.WATCH.words
+    run()
+  end)
+  B.identity()
+  if not ok then env.KHUB_ONLY = nil BA.note("Game code not read: " .. tostring(why)) return false end
+  BA.note("New game version " .. version .. ": reading its code once.")
+  while env.KHUB_SCANNING and B.alive do task.wait(1) end
+  B.identity()
+  if B.alive then pcall(writefile, "KHub/code_version.txt", version .. " 2") end
+  return true
 end
 

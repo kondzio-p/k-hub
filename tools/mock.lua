@@ -71,6 +71,7 @@ BA.bal = function(n) return bal[n] end
 RealBuyable = BA.buyable BA.buyable = function() return true end BA.price = function() return 10 end BA.name = tostring
 local calls = {}
 BA.call = function(...) calls[#calls + 1] = { ... } return true end
+workspace.GetServerTimeNow = function() return 1.798e9 + os.clock() end
 local n = 0
 local function check(name, ok) n = n + 1 print((ok and "ok   " or "FAIL ") .. name) if not ok then error(name) end end
 local W
@@ -284,6 +285,58 @@ do -- the season's rewards
   clock = clock + 600 check("season: then again", claim() ~= nil)
   conf["buildai.season"] = false check("season: not when switched off", claim() == nil) conf["buildai.season"] = nil
   LP.attrs.SeasonClaimable = nil BA.call = real
+end
+do -- the report every two minutes and a new version's code
+  local files, runs, only = {}, 0, nil
+  writefile = function(k, v) files[k] = v end readfile = function(k) return files[k] or error("none") end decompile = function() return "" end
+  check("log: the report is written", BA.logNow() == true and #files["KHub/desert_report.txt"] > 100)
+  local realLoad = loadstring
+  game.HttpGet = function() return "scan" end
+  loadstring = function() return function() runs = runs + 1 only = (getgenv and getgenv() or _G).KHUB_ONLY end end
+  check("code: a new version is read", BA.readVersion() == true and runs == 1 and only:find("Rocket") ~= nil)
+  check("code: once", BA.readVersion() == false and runs == 1)
+  files["KHub/code_version.txt"] = "1 1" check("code: again after a crash", BA.readVersion() == true and runs == 2)
+  files["KHub/code_version.txt"] = "0 2" check("code: again after an update", BA.readVersion() == true and runs == 3)
+  decompile = nil check("code: not without decompile", BA.readVersion() == false)
+  loadstring, writefile, readfile = realLoad, nil, nil
+  ;(getgenv and getgenv() or _G).KHUB_ONLY = nil
+end
+do -- the season's missions and the Frost Shop
+  local X = BA.extra
+  local want for _, part in ipairs(BA.parts) do if part.id == "extra" then want = part.want end end
+  local keepers = { BA.call, BA.bal, BA.shop, BA.row, BA.price, BA.buyable, BA.cable, BA.buy, BA.orderRoom, BA.cash, BA.rigs.O, DATA.Season, D.full }
+  local asked, bought = {}, {}
+  BA.call = function(name, ...) asked[#asked + 1] = { name, ... } return true, {} end
+  BA.buy = function(id, count) bought[#bought + 1] = { id, count } return true end
+  local now = workspace:GetServerTimeNow()
+  local RULES = { Id = "Frost", Enabled = true, Starts = now - 1e6, Ends = now + 1e7, Market = { { Id = "Sled", Kind = "Items", Price = 10 }, { Id = "Crate", Kind = "Crate", Price = 750 } } }
+  local realBal = keepers[2] BA.bal = function(name) if name == "Season" then return RULES end return realBal(name) end
+  local ROWS = { RamA = { Kind = "Ram" }, RamB = { Kind = "Ram" }, GpuA = { Kind = "Gpu" }, GpuLocked = { Kind = "Gpu" } }
+  local PRICE = { RamA = 50, RamB = 40, GpuA = 200, GpuLocked = 5 }
+  BA.shop = function() return ROWS end BA.row = function(id) return ROWS[id] end BA.price = function(id) return PRICE[id] end
+  BA.buyable = function(id) return id ~= "GpuLocked" end BA.cable = function() return nil end BA.orderRoom = function() return 5 end
+  local cash = 1e9 BA.cash = function() return cash end BA.rigs.O = { buy = true }
+  local function mission(id, have, need, slot) return { Id = id, Slot = slot or "Easy", Have = have, Need = need, Done = false } end
+  local today = { Day = 5, Missions = { mission("OrderMany", 4, 24, "Long") }, Swap = false }
+  DATA.Season = { Frost = { Unlocked = true, Bytes = 100, Today = today } }
+  local function step() clock = clock + 100 local job = want() local name = job and job.name or "" return (name:find("season mission") or name:find("Frost crate")) and job or nil end
+  local job = step() check("missions: the parts still missing are ordered", job ~= nil) if job then job.run() end
+  check("missions: the cheapest, only as many as missing", bought[1] and bought[1][1] == "RamB" and bought[1][2] == 20)
+  check("missions: not twice in a row", step() == nil)
+  today.Missions = { mission("OrderGpu", 0, 4) } step().run() check("missions: a card the shop will sell", bought[2][1] == "GpuA" and bought[2][2] == 4)
+  cash = 1000 today.Day = 6 check("missions: nothing dear", step() == nil) cash = 1e9
+  today.Missions = { mission("EarnTime", 3, 1200, "Long") } check("missions: income is left alone", step() == nil)
+  D.full = false today.Missions = { mission("FitParts", 0, 16, "Medium") } check("missions: building ones wait while the hall grows", step() == nil)
+  D.full = true step().run() check("missions: swapped when it is full, by slot", asked[#asked][1] == "SeasonIntent" and asked[#asked][2] == "Swap" and asked[#asked][3] == "Medium")
+  check("missions: one swap a day", step() == nil)
+  today.Missions = { mission("DailyCrate", 0, 1) } check("missions: the daily crate is taken for one", X.crateMission() == true) today.Missions = {}
+  conf["buildai.crate"] = false DATA.Season.Frost.Bytes = 749 check("frost shop: not before it can pay", step() == nil)
+  DATA.Season.Frost.Bytes = 750 local crate = step() check("frost shop: a crate", crate ~= nil) if crate then crate.run() end
+  check("frost shop: paid in Frostbytes, one", asked[#asked][2] == "Buy" and asked[#asked][3] == "Crate" and asked[#asked][4] == 1)
+  conf["buildai.frostShop"] = false check("frost shop: not when switched off", step() == nil) conf["buildai.frostShop"] = nil
+  RULES.Ends = now - 1 check("season over: nothing", step() == nil and X.season() == nil)
+  check("season line", type(X.seasonLine()) == "string")
+  BA.call, BA.bal, BA.shop, BA.row, BA.price, BA.buyable, BA.cable, BA.buy, BA.orderRoom, BA.cash, BA.rigs.O, DATA.Season, D.full = table.unpack(keepers, 1, 13)
 end
 -- deliveries
 DATA.Economy.Orders = { { Id = "PatchNet", Count = 7, At = 1 } } check("delivery: waited for", BA.coming().PatchNet == 7)
