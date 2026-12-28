@@ -502,6 +502,45 @@ do -- Santa's Workshop: a visit, on a small set of rules of the same shape
   BA.call, BA.core, BA.bal, B.root, BA.holding, workspace.GetAttribute, DATA.Workshop, B.LP.UserId = table.unpack(kept, 1, 8)
   LP.attrs.WorkshopOpen = nil conf["buildai.missions"] = nil conf["buildai.frostShop"] = nil
 end
+do -- the launch watched and the station visited
+  local X, K, R = BA.extra, BA.racks, BA.extra.rk
+  local kept = { BA.call, BA.core, BA.goNear, BA.scan, BA.holding, BA.unpacked, BA.forgetSite, R.place, R.coreUp, X.broadcast, X.capsule, DATA.Rocket, workspace.GetServerTimeNow, B.root, BA.site, K.cordRack, K.plumbRack, K.uplink, K.rackNode, BA.powerOn, BA.pivotOf, X.stationNote }
+  local base = clock
+  workspace.GetServerTimeNow = function() return 5000 + clock - base end
+  DATA.Rocket = { Vehicle = { Flight = { N = 1, T0 = 5000 } }, Station = { Bank = {}, Opened = {} } }
+  local near, casts, closed = {}, 0, 0
+  BA.goNear = function(at) near[#near + 1] = at return true end R.place = function(n) return n end B.root = function() return { Position = Vector3.new() } end
+  X.broadcast = function() return { Open = function() casts = casts + 1 return casts > 2 end, IsOpen = function() return true end, Close = function() closed = closed + 1 end } end
+  conf["buildai.watchLaunch"] = false clock = clock + 2 check("watch: not when switched off", X.watchJob() == nil) conf["buildai.watchLaunch"] = nil
+  clock = clock + 2 local job = X.watchJob() check("watch: a launch comes before anything", job ~= nil and job.score > 100) job.run()
+  check("watch: from the console, on the broadcast, to its end", near[1] == "LaunchConsole" and casts == 3 and closed == 1 and clock - base >= 150)
+  clock = clock + 2 check("watch: once a flight", X.watchJob() == nil)
+  DATA.Rocket.Vehicle.Flight = { N = 2, T0 = 1 } clock = clock + 2 check("watch: an old flight is left", X.watchJob() == nil) DATA.Rocket.Vehicle.Flight = nil
+  -- the station
+  local core, block, folded, calls, hooks = false, "Arm", { { Id = "S1" } }, {}, {}
+  R.coreUp = function() return core end BA.holding = function() return nil end BA.unpacked = function() return true end BA.forgetSite = function() end BA.pivotOf = function() return Vector3.new() end
+  BA.core = function(n) return ({ StationPlan = { Read = function(x) return x end, RideBlock = function() return block end }, Orbit = { Layout = function() return {} end, ReadOpened = function() return {} end, Folded = function() return folded end } })[n] or kept[2](n) end
+  X.capsule = function() return {} end X.stationNote = function() end
+  local live = LP.attrs.SiteLive LP.attrs.SiteLive = "Desert" LP.attrs.OrbitOpen = true
+  local release = { Parent = { GetAttribute = function() return "S1" end }, GetAttribute = function() return "WingRelease" end }
+  local rack = { uid = "sr", bay = "A1", bolted = true, liquid = true, railCount = 4, rails = {} }
+  local node = { uid = "sn", id = "NodeGenZ", server = true, liquid = true, state = "Loose", need = "" }
+  local W = { lot = { GetDescendants = function() return { release } end }, racks = { rack }, machines = { node }, used = {}, held = {} }
+  BA.scan = function() return W end
+  BA.call = function(name, what, a) calls[#calls + 1] = name .. " " .. what .. " " .. tostring(a) if what == "Ride" then LP.attrs.SiteLive = a == "Up" and "Orbit" or "Desert" elseif what == "Open" then folded = {} end return true end
+  K.cordRack = function() hooks[#hooks + 1] = "cord" rack.pduLive = true end K.plumbRack = function() hooks[#hooks + 1] = "hose" W.used["sr/CoolIn"] = {} end
+  K.uplink = function() hooks[#hooks + 1] = "up" rack.uplinked = true end K.rackNode = function() hooks[#hooks + 1] = "node" node.racked = true rack.rails[1] = node end BA.powerOn = function() hooks[#hooks + 1] = "on" node.running = true end
+  local function want() clock = clock + 5 return X.stationJob() end
+  check("station: not before the core is up", want() == nil) core = true check("station: not while the arm still builds", want() == nil) block = nil
+  conf["buildai.station"] = false check("station: not when switched off", want() == nil) conf["buildai.station"] = nil
+  job = want() check("station: then a visit", job ~= nil) job.run()
+  check("station: wing, power, coolant, server, network, switch", table.concat(hooks, " ") == "cord hose node up on" and calls[2] == "StationIntent Open S1")
+  check("station: up and home again", calls[1] == "CapsuleIntent Ride Up" and calls[#calls] == "CapsuleIntent Ride Down" and BA.site == "Desert" and X.station.on == false)
+  clock = clock + 700 check("station: no second visit for nothing", want() == nil) LP.attrs.OrbitShape = "new" check("station: something new aboard", want() ~= nil)
+  BA.call = function() return false, "Electrician", "busy" end want().run() check("station: a refused ride leaves the farm where it was", BA.site == "Desert" and X.station.waitTill > clock and want() == nil)
+  LP.attrs.SiteLive, LP.attrs.OrbitOpen, LP.attrs.OrbitShape = live, nil, nil
+  BA.call, BA.core, BA.goNear, BA.scan, BA.holding, BA.unpacked, BA.forgetSite, R.place, R.coreUp, X.broadcast, X.capsule, DATA.Rocket, workspace.GetServerTimeNow, B.root, BA.site, K.cordRack, K.plumbRack, K.uplink, K.rackNode, BA.powerOn, BA.pivotOf, X.stationNote = table.unpack(kept, 1, 22)
+end
 do -- a prize is never sold as a leftover
   check("surplus: prizes stay", BA.racks.gift({ id = "NodeGenBEvergreen" }) == true and BA.racks.gift({ id = "RackR4LFrost" }) == true)
 end

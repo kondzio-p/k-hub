@@ -245,7 +245,7 @@ sub('''  desert:slider({ id = "buildai.crewMax",''', '''  desert:toggle({ id = "
   desert:toggle({ id = "buildai.crew", label = "Hire technicians", desc = "Up to four, while orders pile up. 2M a minute each.", default = false })
   desert:toggle({ id = "buildai.upgrade", label = "Upgrade racks", desc = "Hall full: older nodes swapped for the strongest.", default = false })
   desert:slider({ id = "buildai.crewMax",''')
-sub('''ArchitectIntent = { 3, 1 }, StaffIntent = { 3, 1 },''', '''ArchitectIntent = { 3, 1 }, FiberIntent = { 3, 1 }, SeasonIntent = { 3, 4 }, WorkshopIntent = { 4, 1 }, RocketIntent = { 2, 1 }, FlightIntent = { 1, 2 }, CargoIntent = { 1, 1 }, SupplierIntent = { 6, 4 }, StaffIntent = { 3, 1 },''')
+sub('''ArchitectIntent = { 3, 1 }, StaffIntent = { 3, 1 },''', '''ArchitectIntent = { 3, 1 }, FiberIntent = { 3, 1 }, SeasonIntent = { 3, 4 }, WorkshopIntent = { 4, 1 }, RocketIntent = { 2, 1 }, FlightIntent = { 1, 2 }, CargoIntent = { 1, 1 }, CapsuleIntent = { 1, 2 }, StationIntent = { 1, 1 }, SupplierIntent = { 6, 4 }, StaffIntent = { 3, 1 },''')
 sub('''      if box.state == "Loose" and not box.enclosed and not covered[box.uid] and not (refusedAt''', '''      if box.contains ~= "FiberDrum" and box.state == "Loose" and not box.enclosed and not covered[box.uid] and not (refusedAt''')
 sub('''  X.savingFor = nil
   if not O.jobsAlways then return nil end
@@ -927,11 +927,11 @@ sub("""  local found
 # the season's missions and the Frost Shop (season.lua)
 sub("""local function want()
   local O = X.O
-""", (root / "tools/season.lua").read_text(encoding="utf-8") + (root / "tools/workshop.lua").read_text(encoding="utf-8") + (root / "tools/rocket.lua").read_text(encoding="utf-8") + """local function want()
+""", (root / "tools/season.lua").read_text(encoding="utf-8") + (root / "tools/workshop.lua").read_text(encoding="utf-8") + (root / "tools/rocket.lua").read_text(encoding="utf-8") + (root / "tools/station.lua").read_text(encoding="utf-8") + """local function want()
   local O = X.O
 """)
 sub("""  if O.crate and due("crate", 20) then
-""", """  local seasonJob = X.seasonJob() or X.frostJob() or X.rocketJob() or X.workshopJob()
+""", """  local seasonJob = X.watchJob() or X.stationJob() or X.seasonJob() or X.frostJob() or X.rocketJob() or X.workshopJob()
   if seasonJob then return seasonJob end
   if (O.crate or X.crateMission()) and due("crate", 20) then
 """)
@@ -939,6 +939,12 @@ sub("""  free:toggle({ id = "buildai.crate", label = "Daily crate",""", """  fre
   free:toggle({ id = "buildai.frostShop", label = "Frost crates", desc = "Spends saved Frostbytes on Frost crates. Never Robux.", default = true })
   free:toggle({ id = "buildai.workshop", label = "Santa's Workshop", desc = "Short visits while the hall has nothing to do. Paid in Cheer alone.", default = true })
   free:toggle({ id = "buildai.rocket", label = "Rocket", desc = "Picks suppliers, orders materials, hires engineers, builds, tests and launches the station core. Costs about $450B.", default = true })
+  free:toggle({ id = "buildai.watchLaunch", label = "Watch the launch", desc = "Takes you to the launch console and opens the game's broadcast, about two and a half minutes.", default = true })
+  free:toggle({ id = "buildai.station", label = "Station", desc = "Rides up once the core stands: opens the wings, wires the racks, racks the servers, rides down.", default = true })
+  local stationLine = free:note({ icon = "info", text = "" })
+  Motion.every(function()
+    if stationLine.frame.Parent and Window.anyOpen() then stationLine.set(X.stationLine()) end
+  end, 1, "buildai.stationLine")
   local rocketLine = free:note({ icon = "info", text = "" })
   Motion.every(function()
     if rocketLine.frame.Parent and Window.anyOpen() then rocketLine.set(X.rocketLine()) end
@@ -1043,6 +1049,7 @@ sub("""  if O.retire and BA.may("Sell") and due("leftover", 5) then
 sub("""  local O = BA.O
   return O ~= nil and O.yield == true""", """  local O, X = BA.O, BA.extra
   if B.LP:GetAttribute("InWorkshop") == true and not (X and X.shop and X.shop.on) then return true end
+  if B.LP:GetAttribute("SiteLive") == "Orbit" and Config.get("buildai.station") == false then return true end
   return O ~= nil and O.yield == true""")
 
 # just joined: the game puts the leads back after the machines, and the whole hall looks dead for up to a minute. Nothing is

@@ -367,6 +367,8 @@ function BA.siteReport()
   end
   add("K-Hub, game version " .. tostring(game.PlaceVersion) .. ", written for " .. tostring(BA.VERSION))
   add("site " .. BA.site .. ", delivery " .. BA.delivery.state .. ", problem " .. tostring(BA.siteProblem) .. ", gen " .. BA.gen())
+  local aboard = BA.extra and BA.extra.station
+  if aboard then add("station: " .. tostring(aboard.count) .. ", visits " .. tostring(aboard.visits) .. ", last " .. tostring(aboard.refusal) .. ", things " .. table.concat(aboard.things or {}, " | ")) end
   local street = BA.landOf("Street")
   add("street land " .. (BA.ownLot("Street") and "out" or street and "packed away" or "none") .. ", live " .. tostring(B.LP:GetAttribute("SiteLive")) .. ", visit " .. tostring(BA.visitAt and math.floor(os.clock() - BA.visitAt) .. "s ago"))
   for _, text in ipairs(BA.traceFailed or BA.trace or {}) do add("travel " .. text) end

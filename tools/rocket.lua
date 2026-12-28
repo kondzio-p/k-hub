@@ -520,7 +520,7 @@ function X.rocketWaits()
   -- what the launch still waits for
   local built = 0
   for _, one in pairs(s.v.Sections) do if one.Done > 0 then built += 1 end end
-  if R.coreUp() then list[#list + 1] = "Rocket: the station's core is in orbit; the station itself is yours for now"
+  if R.coreUp() then list[#list + 1] = X.stationLine()
   elseif s.v.Flight then list[#list + 1] = "Rocket: in flight"
   elseif built == 6 then
     local need, save = {}, BA.data().Rocket
