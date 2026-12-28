@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "415f16aa",
+  version = "fc938c3e",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part 415f16aa
+-- khub part fc938c3e
 local B = ...
 ]====],
-  size = 487502,
+  size = 487567,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -432,7 +432,7 @@ function BA.siteReport()
   add("handbuilt " .. dump(data.HandBuilt or {}, 2, {}))
   add("desert save " .. dump(type(data.Sites) == "table" and data.Sites.Desert or {}, 5, {}))
   for key, part in pairs(data) do
-    if type(key) == "string" and type(part) == "table" and (key:find("Rocket") or key:find("Suppl") or key:find("Flight") or key:find("Range") or key:find("Cargo") or key == "Season" or key == "Staff") then
+    if type(key) == "string" and type(part) == "table" and (key:find("Rocket") or key:find("Suppl") or key:find("Flight") or key:find("Range") or key:find("Cargo") or key:find("Station") or key:find("Orbit") or key == "Season" or key == "Staff") then
       add("save " .. key .. " " .. dump(part, 6, {}))
     end
   end
@@ -532,7 +532,7 @@ end
 -- ---- while the farm is being worked on: a report every two minutes, and the game's code once per game version. Files in the
 -- executor's own folder (KHub/, KHub_scan/), sent nowhere.
 BA.WATCH = { scan = "https://raw.githubusercontent.com/kondzio-p/k-hub/main/scan.lua",
-  words = "Balancing.Core,Shared.Core,Rocket,Program,Supplier,Flight,Cargo,Season,Holiday,Remotes" }
+  words = "Balancing.Core,Shared.Core,Rocket,Program,Supplier,Flight,Cargo,Station,Orbit,Module,Season,Holiday,Remotes" }
 function BA.logNow()
   if type(writefile) ~= "function" or not B.alive then return false end
   if BA.turn then BA.turn() end
