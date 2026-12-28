@@ -120,11 +120,12 @@ function BA.streetTier()
   return data and type(data.Premises) == "table" and data.Premises.Tier or "Garage"
 end
 -- Stands the body in a lot, on its floor. True, or false and why. The body goes back when there is no floor to stand on.
-function BA.arrive(lot)
+function BA.arrive(lot, spot)
   local root = B.root()
   if not root then return false, "no body" end
   local home = root.CFrame
   local function place()
+    if not lot then return spot end
     local building = lot:FindFirstChild("Building")
     for _, name in ipairs({ "OwnerSpawn", "Spawn", "MoveIn", "DeliveryPad", "Origin" }) do
       local part = (building and building:FindFirstChild(name)) or lot:FindFirstChild(name)
@@ -161,12 +162,41 @@ function BA.arrive(lot)
   end
   -- (its bays and wiring stream in around the body)
   started = os.clock()
-  while B.alive and os.clock() - started < 6 do
+  while lot and B.alive and os.clock() - started < 6 do
     local building = lot:FindFirstChild("Building")
     if building and building:FindFirstChild("Origin") then break end
     task.wait(0.25)
   end
   return true
+end
+-- Away from the desert the game may give the plot there back: then no lot carries the player's mark, although the save owns the hall. The
+-- road between the plots is gone to instead; the game counts a body there as being at the desert and hands out a plot.
+function BA.road(site)
+  local D, sites = BA.desert, BA.bal("Sites")
+  local row = site == "Desert" and D and D.hallBuilt() and sites and type(sites.Sites) == "table" and sites.Sites.Desert
+  return row and row.Center and Vector3.new(row.Center.X, row.Center.Y, row.Center.Z) or nil
+end
+-- The player is not where the farm works: in the capsule, aboard the station, or gone to the other building by themself. Nothing is worked
+-- then, since a packed building looks like an empty one and everything in it would be bought again.
+function BA.adrift()
+  if BA.help or BA.mateId then return false end
+  if B.LP:GetAttribute("CapsuleRide") ~= nil then return true end
+  local live = B.LP:GetAttribute("SiteLive")
+  if type(live) ~= "string" or live == "" or live == BA.site then BA.adriftAt = nil return false end
+  local now = os.clock()
+  BA.adriftAt = BA.adriftAt or now
+  if live ~= "Orbit" and now - BA.adriftAt > 20 and BA.ownLot(live) then
+    BA.site, BA.siteAt, BA.idleSince, BA.adriftAt = live, now, nil, nil
+    BA.forgetSite()
+    return false
+  end
+  return true
+end
+-- the hall is read as empty although the game's own note of it has it computing: packed, or not here yet
+function BA.hallAway(W)
+  if BA.site ~= "Desert" or BA.help or #W.racks > 0 or not BA.desert then return false end
+  local note = BA.desert.site().Summary
+  return type(note) == "table" and (tonumber(note.Compute) or 0) > 0
 end
 -- What was worked out for the other building is forgotten: bay names and circuit numbers repeat between the two.
 function BA.forgetSite()
@@ -196,7 +226,7 @@ function BA.siteWanted()
   local mode = O.site or "hall"
   if BA.mateId or mode == "street" then return "Street", "set" end
   local D = BA.desert
-  if not (D and D.hallBuilt() and BA.landOf("Desert")) then return "Street", "no hall" end
+  if not (D and D.hallBuilt() and (BA.landOf("Desert") or BA.road("Desert"))) then return "Street", "no hall" end
   if not BA.landOf("Street") then return "Desert", "only one" end
   local now = os.clock()
   -- (a glitch this building has no cure for is in the other one)
@@ -227,6 +257,8 @@ function BA.chooseSite()
   -- (never with something in the hands, nor while a trial delivery is awaited)
   if BA.W and #BA.W.held > 0 then return false end
   if BA.delivery.state == "testing" and not BA.mateId then return false end
+  -- (nor in the capsule or aboard the station: the visit there brings the body down itself)
+  if B.LP:GetAttribute("CapsuleRide") ~= nil or B.LP:GetAttribute("SiteLive") == "Orbit" then return false end
   local wanted, why = BA.siteWanted()
   if wanted == BA.site then return false end
   local now = os.clock()
@@ -237,15 +269,17 @@ function BA.chooseSite()
     return true
   end
   local lot, left = BA.landOf(wanted), BA.landOf(BA.site)
-  if not lot then return false end
+  local road = not lot and BA.road(wanted) or nil
+  if not lot and not road then return false end
   if why == "a visit" then BA.visitAt = now end
-  local ok, problem = BA.arrive(lot)
+  local ok, problem = BA.arrive(lot, road)
   if ok and not BA.unpacked(wanted) then
     ok, problem = false, "the game did not switch to it"
     BA.traceFailed = BA.trace
     if why == "a visit" then BA.visitFailed = (BA.visitFailed or 0) + 1 end
     if left then BA.arrive(left) BA.unpacked(BA.site) end
   end
+  if ok and road and BA.ownLot(wanted) then BA.arrive(BA.ownLot(wanted)) end
   local name = wanted == "Desert" and "desert hall" or "warehouse"
   if not ok then
     BA.siteBad[wanted] = os.clock() + 60

@@ -162,7 +162,8 @@ function R.supply(s)
     end
   end
   for _, section in ipairs(rules.SectionOrder) do
-    if not s.v.Sections[section] then
+    -- (the upper stage is lost with every flight: the material of the next one is ordered while this rocket is made ready)
+    if not s.v.Sections[section] or s.ahead and section == "UpperStage" then
       for _, need in ipairs(SU.Needs(sup, section)) do
         if need.Why == "NoLot" and need.Price and need.Price <= s.cash and free("lot" .. section .. need.Material) then
           return step("lot" .. section .. need.Material, "Order " .. string.lower(need.Material) .. " for " .. section, "SupplierIntent", { "Order", section, need.Material },
@@ -299,6 +300,51 @@ function R.loose()
   end
   return out, total
 end
+-- ---- the flights after the core: clients' pallets, for as long as they pay
+-- A signed letter puts its pallets on the plot at once and pays its rate for each one delivered. The rate is the one at signing and grows with
+-- the flights that arrived (of the last five), so a letter is signed only when the next rocket stands built. Eight places: a ninth pallet
+-- costs $20B of propellant more than it is worth.
+R.BAY = 8
+function R.flights() return Config.get("buildai.flights") ~= false end
+function R.clients()
+  local out = {}
+  local lot = BA.desert.lot()
+  local objects = lot and lot:FindFirstChild("Objects")
+  for _, thing in ipairs(objects and objects:GetChildren() or {}) do
+    local letter = thing:GetAttribute("CargoKind") == "Client" and tonumber(thing:GetAttribute("Letter"))
+    if letter and thing:GetAttribute("Holder") == nil and thing:GetAttribute("ForkBy") == nil and thing:GetAttribute("RidesOn") == nil and thing:GetAttribute("OnCart") == nil then
+      out[letter] = (out[letter] or 0) + 1
+    end
+  end
+  return out
+end
+-- the letters signed and still open, the first due first, and the pallets they still want flown (those aboard with them)
+function R.letters(flight, now)
+  local open, pallets, signed = {}, 0, 0
+  local letters = type(flight) == "table" and type(flight.Letters) == "table" and flight.Letters or {}
+  for _, one in ipairs(type(letters.Signed) == "table" and letters.Signed or {}) do
+    local left = (tonumber(one.Pallets) or 0) - (tonumber(one.Flown) or 0) - (tonumber(one.Lost) or 0)
+    if not one.Lapsed then signed += 1 end
+    if not one.Lapsed and left > 0 and (tonumber(one.Due) or math.huge) > now then
+      open[#open + 1] = { N = one.N, left = left, due = tonumber(one.Due) or math.huge }
+      pallets += left
+    end
+  end
+  table.sort(open, function(a, b) return a.due < b.due end)
+  return open, pallets, type(letters.Offers) == "table" and letters.Offers or {}, signed
+end
+-- the offer that fills the bay: the smallest that is enough, else the largest
+function R.offer(offers, need, now)
+  local best
+  for _, one in ipairs(offers) do
+    local n = tonumber(one.Pallets) or 0
+    if n > 0 and now - (tonumber(one.At) or now) < 7100 and free("sign" .. tostring(one.N)) then
+      local b = best and best.Pallets
+      if not best or (n >= need and (b < need or n < b)) or (n < need and b < need and n > b) then best = one end
+    end
+  end
+  return best
+end
 -- the core of the station is in orbit
 function R.coreUp()
   local data, O = BA.data(), BA.core("Orbit")
@@ -403,7 +449,7 @@ function R.fly(s)
   if not moving and free("recover") and RK.CanMove(v, "Recover", s.ctx) then
     return step("recover", "Bring the booster in", "RocketIntent", { "Move", "Recover" }, { pause = 30, note = "Rocket: the booster is on its way back in." })
   end
-  if s.coreUp then return nil end
+  if s.coreUp and not R.flights() then return nil end
   local okR, _, _, refurbish = RK.CanRefurbish(v, s.ctx)
   if okR and (refurbish or 0) <= s.cash and free("refurbish") then
     return step("refurbish", "Refurbish the booster", "FlightIntent", { "Refurbish" }, { pause = 30, cost = refurbish, note = "Rocket: the booster is being refurbished." })
@@ -445,7 +491,30 @@ function R.fly(s)
         return step("load" .. kind, "Load " .. kind, "CargoIntent", { "CrewLoad", kind, n }, { pause = 20, note = string.format("Rocket: %d x %s goes aboard.", n, kind) })
       end
     end
-    if aboard + waiting + count == 0 and free("core") then
+    local open, pallets, offers, signed = R.letters(state, s.now)
+    local lying, idle = R.clients(), 0
+    if s.coreUp then
+      for _, letter in ipairs(open) do
+        local n = math.min(lying[letter.N] or 0, room)
+        if n > 0 and #v.Queue < s.rules.Queue.Max and s.team.Count > 0 and free("client" .. letter.N) and M.CanAdd(v, "Client", n, letter.N) then
+          return step("client" .. letter.N, "Load clients' pallets", "CargoIntent", { "CrewLoad", "Client", n, letter.N }, { pause = 20, note = string.format("Rocket: %d client pallet%s go aboard.", n, n == 1 and "" or "s") })
+        end
+        idle += n
+      end
+      if room > 0 and pallets < R.BAY and signed < 3 then
+        local offer = R.offer(offers, R.BAY - pallets, s.now)
+        if offer then
+          return step("sign" .. tostring(offer.N), "Sign a launch order", "CargoIntent", { "Sign", offer.N }, { pause = 30, note = string.format("Rocket: signed an order for %d pallets.", offer.Pallets) })
+        end
+      end
+    end
+    -- (not full: another offer is waited for a quarter of an hour at most)
+    local full = aboard >= R.BAY
+    if s.coreUp and not full and aboard >= 4 and waiting == 0 and idle == 0 then
+      R.partSince = R.partSince or os.clock()
+      full = signed >= 3 or os.clock() - R.partSince > 900
+    else R.partSince = nil end
+    if not s.coreUp and aboard + waiting + count == 0 and free("core") then
       local ok, kit = pcall(BA.core("Orbit").CoreKit)
       local price = ok and type(kit) == "table" and tonumber(kit.Price) or 0
       if price > 0 and price <= s.cash then
@@ -454,7 +523,7 @@ function R.fly(s)
     end
     local computer = R.computer(s)
     if computer then return computer end
-    if R.missing == 0 and s.has.Landing and ready and aboard >= 8 and count == 0 and R.sound(s) and free("rollout") and RK.CanMove(v, "RollOut", s.ctx) then
+    if R.missing == 0 and s.has.Landing and ready and full and (count == 0 or s.coreUp) and R.sound(s) and free("rollout") and RK.CanMove(v, "RollOut", s.ctx) then
       return step("rollout", "Roll the rocket out", "RocketIntent", { "Move", "RollOut" }, { pause = 60, note = "Rocket: rolling out to the pad." })
     end
   elseif onPad and not moving and aboard > 0 and ready and free("launch") then
@@ -466,11 +535,15 @@ function R.fly(s)
     end
   end
 end
--- (once the core is in orbit nothing more is spent on the next rocket)
+-- (once the core is in orbit the rockets carry clients' pallets; with that switched off nothing more is spent)
 function R.next(s)
   s.coreUp = R.coreUp()
-  R.missing = s.coreUp and 0 or s.v.Sections.Avionics and math.max(0, R.COMPUTERS - #s.v.Computers) or 0
-  if s.coreUp then return R.fly(s) end
+  local rest = s.coreUp and not R.flights()
+  R.missing = rest and 0 or s.v.Sections.Avionics and math.max(0, R.COMPUTERS - #s.v.Computers) or 0
+  if rest then return R.fly(s) end
+  local built = 0
+  for _, one in pairs(s.v.Sections) do if one.Done > 0 then built += 1 end end
+  s.ahead = s.coreUp and built == 6
   return R.supply(s) or R.hire(s) or R.build(s) or R.fly(s)
 end
 function R.act(s)
@@ -498,7 +571,7 @@ function R.act(s)
   end
 end
 function X.rocketJob()
-  if BA.help or Config.get("buildai.rocket") == false or not due("rocket", 2) then return nil end
+  if BA.help or BA.site == "Street" or BA.site == "Orbit" or Config.get("buildai.rocket") == false or not due("rocket", 2) then return nil end
   local ok, s = pcall(R.read)
   if not ok then R.refusal = "reading: " .. tostring(s) return nil end
   R.doing = nil
@@ -533,8 +606,10 @@ function X.rocketWaits()
   -- what the launch still waits for
   local built = 0
   for _, one in pairs(s.v.Sections) do if one.Done > 0 then built += 1 end end
-  if R.coreUp() then list[#list + 1] = X.stationLine()
-  elseif s.v.Flight then list[#list + 1] = "Rocket: in flight"
+  local up = R.coreUp()
+  if up then list[#list + 1] = X.stationLine() end
+  if up and not R.flights() then return list end
+  if s.v.Flight then list[#list + 1] = "Rocket: in flight"
   elseif built == 6 then
     local need, save = {}, BA.data().Rocket
     if #s.v.Computers < R.COMPUTERS then need[#need + 1] = string.format("%d of %d flight computers", #s.v.Computers, R.COMPUTERS) end
@@ -544,6 +619,7 @@ function X.rocketWaits()
     local looks = 0
     for _, one in pairs(s.v.Sections) do looks += math.max(0, R.looks() - one.Insp) end
     if looks > 0 then need[#need + 1] = string.format("%d inspection%s", looks, looks == 1 and "" or "s") end
+    if up and s.v.Sections.EngineBay.At ~= "Pad" and #(s.v.Manifest or {}) < R.BAY then need[#need + 1] = string.format("pallets (%d of %d aboard)", #(s.v.Manifest or {}), R.BAY) end
     if #s.v.Issues > 0 then need[#need + 1] = "fixes" end
     if s.RK.Moving(s.v, s.now) then need[#need + 1] = "the move" end
     if #need > 0 then list[#list + 1] = "Rocket: the launch waits for " .. table.concat(need, ", ") end

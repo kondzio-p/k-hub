@@ -107,6 +107,8 @@ function X.capsule(which)
 end
 function X.ride(way)
   local up = way == "Up"
+  -- (a ride still under way is let finish first: the body is not to be moved in it)
+  untilTrue(240, function() return B.LP:GetAttribute("CapsuleRide") == nil end)
   if not up == not inOrbit() then return true end
   local capsule = X.capsule(up and "Ground" or "Orbit")
   local at = capsule and BA.pivotOf(capsule)
@@ -124,7 +126,13 @@ function X.ride(way)
     if ok or value ~= "NotOpen" then break end
   end
   if not ok then return false, tostring(text or value) end
-  local arrived = untilTrue(75, function() return inOrbit() == up and B.LP:GetAttribute("CapsuleRide") == nil and B.root() ~= nil end)
+  -- (the game packs a hall of 120 racks away first: seen to take over a minute and a half. Given up only when no ride is on any more.)
+  local began, arrived = os.clock(), false
+  untilTrue(300, function()
+    if B.LP:GetAttribute("CapsuleRide") ~= nil then began = os.clock() return false end
+    arrived = inOrbit() == up and B.root() ~= nil
+    return arrived or os.clock() - began > 90
+  end)
   if not arrived then return false, "the ride did not finish" end
   task.wait(2)
   return true
@@ -193,8 +201,9 @@ end
 -- why a visit is wanted now, or nil
 function X.stationWanted()
   local V, R = X.station, X.rk
-  if BA.help or Config.get("buildai.station") == false or V.on or os.clock() < V.waitTill or not R.coreUp() then return nil end
+  if BA.help or V.on then return nil end
   if inOrbit() then return "already aboard" end
+  if BA.site == "Street" or Config.get("buildai.station") == false or os.clock() < V.waitTill or not R.coreUp() then return nil end
   if B.LP:GetAttribute("OrbitOpen") ~= true or B.LP:GetAttribute("CapsuleRide") ~= nil then return nil end
   local plan, station = BA.core("StationPlan"), rocketSave().Station
   local ok, block = pcall(function() return plan.RideBlock(plan.Read(station), here()) end)

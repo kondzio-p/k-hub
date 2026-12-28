@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "0c5dc758",
+  version = "297e5b9f",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part 0c5dc758
+-- khub part 297e5b9f
 local B = ...
 ]====],
-  size = 550267,
+  size = 557790,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -141,11 +141,12 @@ function BA.streetTier()
   return data and type(data.Premises) == "table" and data.Premises.Tier or "Garage"
 end
 -- Stands the body in a lot, on its floor. True, or false and why. The body goes back when there is no floor to stand on.
-function BA.arrive(lot)
+function BA.arrive(lot, spot)
   local root = B.root()
   if not root then return false, "no body" end
   local home = root.CFrame
   local function place()
+    if not lot then return spot end
     local building = lot:FindFirstChild("Building")
     for _, name in ipairs({ "OwnerSpawn", "Spawn", "MoveIn", "DeliveryPad", "Origin" }) do
       local part = (building and building:FindFirstChild(name)) or lot:FindFirstChild(name)
@@ -182,12 +183,41 @@ function BA.arrive(lot)
   end
   -- (its bays and wiring stream in around the body)
   started = os.clock()
-  while B.alive and os.clock() - started < 6 do
+  while lot and B.alive and os.clock() - started < 6 do
     local building = lot:FindFirstChild("Building")
     if building and building:FindFirstChild("Origin") then break end
     task.wait(0.25)
   end
   return true
+end
+-- Away from the desert the game may give the plot there back: then no lot carries the player's mark, although the save owns the hall. The
+-- road between the plots is gone to instead; the game counts a body there as being at the desert and hands out a plot.
+function BA.road(site)
+  local D, sites = BA.desert, BA.bal("Sites")
+  local row = site == "Desert" and D and D.hallBuilt() and sites and type(sites.Sites) == "table" and sites.Sites.Desert
+  return row and row.Center and Vector3.new(row.Center.X, row.Center.Y, row.Center.Z) or nil
+end
+-- The player is not where the farm works: in the capsule, aboard the station, or gone to the other building by themself. Nothing is worked
+-- then, since a packed building looks like an empty one and everything in it would be bought again.
+function BA.adrift()
+  if BA.help or BA.mateId then return false end
+  if B.LP:GetAttribute("CapsuleRide") ~= nil then return true end
+  local live = B.LP:GetAttribute("SiteLive")
+  if type(live) ~= "string" or live == "" or live == BA.site then BA.adriftAt = nil return false end
+  local now = os.clock()
+  BA.adriftAt = BA.adriftAt or now
+  if live ~= "Orbit" and now - BA.adriftAt > 20 and BA.ownLot(live) then
+    BA.site, BA.siteAt, BA.idleSince, BA.adriftAt = live, now, nil, nil
+    BA.forgetSite()
+    return false
+  end
+  return true
+end
+-- the hall is read as empty although the game's own note of it has it computing: packed, or not here yet
+function BA.hallAway(W)
+  if BA.site ~= "Desert" or BA.help or #W.racks > 0 or not BA.desert then return false end
+  local note = BA.desert.site().Summary
+  return type(note) == "table" and (tonumber(note.Compute) or 0) > 0
 end
 -- What was worked out for the other building is forgotten: bay names and circuit numbers repeat between the two.
 function BA.forgetSite()
@@ -217,7 +247,7 @@ function BA.siteWanted()
   local mode = O.site or "hall"
   if BA.mateId or mode == "street" then return "Street", "set" end
   local D = BA.desert
-  if not (D and D.hallBuilt() and BA.landOf("Desert")) then return "Street", "no hall" end
+  if not (D and D.hallBuilt() and (BA.landOf("Desert") or BA.road("Desert"))) then return "Street", "no hall" end
   if not BA.landOf("Street") then return "Desert", "only one" end
   local now = os.clock()
   -- (a glitch this building has no cure for is in the other one)
@@ -248,6 +278,8 @@ function BA.chooseSite()
   -- (never with something in the hands, nor while a trial delivery is awaited)
   if BA.W and #BA.W.held > 0 then return false end
   if BA.delivery.state == "testing" and not BA.mateId then return false end
+  -- (nor in the capsule or aboard the station: the visit there brings the body down itself)
+  if B.LP:GetAttribute("CapsuleRide") ~= nil or B.LP:GetAttribute("SiteLive") == "Orbit" then return false end
   local wanted, why = BA.siteWanted()
   if wanted == BA.site then return false end
   local now = os.clock()
@@ -258,15 +290,17 @@ function BA.chooseSite()
     return true
   end
   local lot, left = BA.landOf(wanted), BA.landOf(BA.site)
-  if not lot then return false end
+  local road = not lot and BA.road(wanted) or nil
+  if not lot and not road then return false end
   if why == "a visit" then BA.visitAt = now end
-  local ok, problem = BA.arrive(lot)
+  local ok, problem = BA.arrive(lot, road)
   if ok and not BA.unpacked(wanted) then
     ok, problem = false, "the game did not switch to it"
     BA.traceFailed = BA.trace
     if why == "a visit" then BA.visitFailed = (BA.visitFailed or 0) + 1 end
     if left then BA.arrive(left) BA.unpacked(BA.site) end
   end
+  if ok and road and BA.ownLot(wanted) then BA.arrive(BA.ownLot(wanted)) end
   local name = wanted == "Desert" and "desert hall" or "warehouse"
   if not ok then
     BA.siteBad[wanted] = os.clock() + 60
@@ -2885,7 +2919,8 @@ function R.supply(s)
     end
   end
   for _, section in ipairs(rules.SectionOrder) do
-    if not s.v.Sections[section] then
+    -- (the upper stage is lost with every flight: the material of the next one is ordered while this rocket is made ready)
+    if not s.v.Sections[section] or s.ahead and section == "UpperStage" then
       for _, need in ipairs(SU.Needs(sup, section)) do
         if need.Why == "NoLot" and need.Price and need.Price <= s.cash and free("lot" .. section .. need.Material) then
           return step("lot" .. section .. need.Material, "Order " .. string.lower(need.Material) .. " for " .. section, "SupplierIntent", { "Order", section, need.Material },
@@ -3022,6 +3057,51 @@ function R.loose()
   end
   return out, total
 end
+-- ---- the flights after the core: clients' pallets, for as long as they pay
+-- A signed letter puts its pallets on the plot at once and pays its rate for each one delivered. The rate is the one at signing and grows with
+-- the flights that arrived (of the last five), so a letter is signed only when the next rocket stands built. Eight places: a ninth pallet
+-- costs $20B of propellant more than it is worth.
+R.BAY = 8
+function R.flights() return Config.get("buildai.flights") ~= false end
+function R.clients()
+  local out = {}
+  local lot = BA.desert.lot()
+  local objects = lot and lot:FindFirstChild("Objects")
+  for _, thing in ipairs(objects and objects:GetChildren() or {}) do
+    local letter = thing:GetAttribute("CargoKind") == "Client" and tonumber(thing:GetAttribute("Letter"))
+    if letter and thing:GetAttribute("Holder") == nil and thing:GetAttribute("ForkBy") == nil and thing:GetAttribute("RidesOn") == nil and thing:GetAttribute("OnCart") == nil then
+      out[letter] = (out[letter] or 0) + 1
+    end
+  end
+  return out
+end
+-- the letters signed and still open, the first due first, and the pallets they still want flown (those aboard with them)
+function R.letters(flight, now)
+  local open, pallets, signed = {}, 0, 0
+  local letters = type(flight) == "table" and type(flight.Letters) == "table" and flight.Letters or {}
+  for _, one in ipairs(type(letters.Signed) == "table" and letters.Signed or {}) do
+    local left = (tonumber(one.Pallets) or 0) - (tonumber(one.Flown) or 0) - (tonumber(one.Lost) or 0)
+    if not one.Lapsed then signed += 1 end
+    if not one.Lapsed and left > 0 and (tonumber(one.Due) or math.huge) > now then
+      open[#open + 1] = { N = one.N, left = left, due = tonumber(one.Due) or math.huge }
+      pallets += left
+    end
+  end
+  table.sort(open, function(a, b) return a.due < b.due end)
+  return open, pallets, type(letters.Offers) == "table" and letters.Offers or {}, signed
+end
+-- the offer that fills the bay: the smallest that is enough, else the largest
+function R.offer(offers, need, now)
+  local best
+  for _, one in ipairs(offers) do
+    local n = tonumber(one.Pallets) or 0
+    if n > 0 and now - (tonumber(one.At) or now) < 7100 and free("sign" .. tostring(one.N)) then
+      local b = best and best.Pallets
+      if not best or (n >= need and (b < need or n < b)) or (n < need and b < need and n > b) then best = one end
+    end
+  end
+  return best
+end
 -- the core of the station is in orbit
 function R.coreUp()
   local data, O = BA.data(), BA.core("Orbit")
@@ -3126,7 +3206,7 @@ function R.fly(s)
   if not moving and free("recover") and RK.CanMove(v, "Recover", s.ctx) then
     return step("recover", "Bring the booster in", "RocketIntent", { "Move", "Recover" }, { pause = 30, note = "Rocket: the booster is on its way back in." })
   end
-  if s.coreUp then return nil end
+  if s.coreUp and not R.flights() then return nil end
   local okR, _, _, refurbish = RK.CanRefurbish(v, s.ctx)
   if okR and (refurbish or 0) <= s.cash and free("refurbish") then
     return step("refurbish", "Refurbish the booster", "FlightIntent", { "Refurbish" }, { pause = 30, cost = refurbish, note = "Rocket: the booster is being refurbished." })
@@ -3168,7 +3248,30 @@ function R.fly(s)
         return step("load" .. kind, "Load " .. kind, "CargoIntent", { "CrewLoad", kind, n }, { pause = 20, note = string.format("Rocket: %d x %s goes aboard.", n, kind) })
       end
     end
-    if aboard + waiting + count == 0 and free("core") then
+    local open, pallets, offers, signed = R.letters(state, s.now)
+    local lying, idle = R.clients(), 0
+    if s.coreUp then
+      for _, letter in ipairs(open) do
+        local n = math.min(lying[letter.N] or 0, room)
+        if n > 0 and #v.Queue < s.rules.Queue.Max and s.team.Count > 0 and free("client" .. letter.N) and M.CanAdd(v, "Client", n, letter.N) then
+          return step("client" .. letter.N, "Load clients' pallets", "CargoIntent", { "CrewLoad", "Client", n, letter.N }, { pause = 20, note = string.format("Rocket: %d client pallet%s go aboard.", n, n == 1 and "" or "s") })
+        end
+        idle += n
+      end
+      if room > 0 and pallets < R.BAY and signed < 3 then
+        local offer = R.offer(offers, R.BAY - pallets, s.now)
+        if offer then
+          return step("sign" .. tostring(offer.N), "Sign a launch order", "CargoIntent", { "Sign", offer.N }, { pause = 30, note = string.format("Rocket: signed an order for %d pallets.", offer.Pallets) })
+        end
+      end
+    end
+    -- (not full: another offer is waited for a quarter of an hour at most)
+    local full = aboard >= R.BAY
+    if s.coreUp and not full and aboard >= 4 and waiting == 0 and idle == 0 then
+      R.partSince = R.partSince or os.clock()
+      full = signed >= 3 or os.clock() - R.partSince > 900
+    else R.partSince = nil end
+    if not s.coreUp and aboard + waiting + count == 0 and free("core") then
       local ok, kit = pcall(BA.core("Orbit").CoreKit)
       local price = ok and type(kit) == "table" and tonumber(kit.Price) or 0
       if price > 0 and price <= s.cash then
@@ -3177,7 +3280,7 @@ function R.fly(s)
     end
     local computer = R.computer(s)
     if computer then return computer end
-    if R.missing == 0 and s.has.Landing and ready and aboard >= 8 and count == 0 and R.sound(s) and free("rollout") and RK.CanMove(v, "RollOut", s.ctx) then
+    if R.missing == 0 and s.has.Landing and ready and full and (count == 0 or s.coreUp) and R.sound(s) and free("rollout") and RK.CanMove(v, "RollOut", s.ctx) then
       return step("rollout", "Roll the rocket out", "RocketIntent", { "Move", "RollOut" }, { pause = 60, note = "Rocket: rolling out to the pad." })
     end
   elseif onPad and not moving and aboard > 0 and ready and free("launch") then
@@ -3189,11 +3292,15 @@ function R.fly(s)
     end
   end
 end
--- (once the core is in orbit nothing more is spent on the next rocket)
+-- (once the core is in orbit the rockets carry clients' pallets; with that switched off nothing more is spent)
 function R.next(s)
   s.coreUp = R.coreUp()
-  R.missing = s.coreUp and 0 or s.v.Sections.Avionics and math.max(0, R.COMPUTERS - #s.v.Computers) or 0
-  if s.coreUp then return R.fly(s) end
+  local rest = s.coreUp and not R.flights()
+  R.missing = rest and 0 or s.v.Sections.Avionics and math.max(0, R.COMPUTERS - #s.v.Computers) or 0
+  if rest then return R.fly(s) end
+  local built = 0
+  for _, one in pairs(s.v.Sections) do if one.Done > 0 then built += 1 end end
+  s.ahead = s.coreUp and built == 6
   return R.supply(s) or R.hire(s) or R.build(s) or R.fly(s)
 end
 function R.act(s)
@@ -3221,7 +3328,7 @@ function R.act(s)
   end
 end
 function X.rocketJob()
-  if BA.help or Config.get("buildai.rocket") == false or not due("rocket", 2) then return nil end
+  if BA.help or BA.site == "Street" or BA.site == "Orbit" or Config.get("buildai.rocket") == false or not due("rocket", 2) then return nil end
   local ok, s = pcall(R.read)
   if not ok then R.refusal = "reading: " .. tostring(s) return nil end
   R.doing = nil
@@ -3256,8 +3363,10 @@ function X.rocketWaits()
   -- what the launch still waits for
   local built = 0
   for _, one in pairs(s.v.Sections) do if one.Done > 0 then built += 1 end end
-  if R.coreUp() then list[#list + 1] = X.stationLine()
-  elseif s.v.Flight then list[#list + 1] = "Rocket: in flight"
+  local up = R.coreUp()
+  if up then list[#list + 1] = X.stationLine() end
+  if up and not R.flights() then return list end
+  if s.v.Flight then list[#list + 1] = "Rocket: in flight"
   elseif built == 6 then
     local need, save = {}, BA.data().Rocket
     if #s.v.Computers < R.COMPUTERS then need[#need + 1] = string.format("%d of %d flight computers", #s.v.Computers, R.COMPUTERS) end
@@ -3267,6 +3376,7 @@ function X.rocketWaits()
     local looks = 0
     for _, one in pairs(s.v.Sections) do looks += math.max(0, R.looks() - one.Insp) end
     if looks > 0 then need[#need + 1] = string.format("%d inspection%s", looks, looks == 1 and "" or "s") end
+    if up and s.v.Sections.EngineBay.At ~= "Pad" and #(s.v.Manifest or {}) < R.BAY then need[#need + 1] = string.format("pallets (%d of %d aboard)", #(s.v.Manifest or {}), R.BAY) end
     if #s.v.Issues > 0 then need[#need + 1] = "fixes" end
     if s.RK.Moving(s.v, s.now) then need[#need + 1] = "the move" end
     if #need > 0 then list[#list + 1] = "Rocket: the launch waits for " .. table.concat(need, ", ") end
@@ -3395,6 +3505,8 @@ function X.capsule(which)
 end
 function X.ride(way)
   local up = way == "Up"
+  -- (a ride still under way is let finish first: the body is not to be moved in it)
+  untilTrue(240, function() return B.LP:GetAttribute("CapsuleRide") == nil end)
   if not up == not inOrbit() then return true end
   local capsule = X.capsule(up and "Ground" or "Orbit")
   local at = capsule and BA.pivotOf(capsule)
@@ -3412,7 +3524,13 @@ function X.ride(way)
     if ok or value ~= "NotOpen" then break end
   end
   if not ok then return false, tostring(text or value) end
-  local arrived = untilTrue(75, function() return inOrbit() == up and B.LP:GetAttribute("CapsuleRide") == nil and B.root() ~= nil end)
+  -- (the game packs a hall of 120 racks away first: seen to take over a minute and a half. Given up only when no ride is on any more.)
+  local began, arrived = os.clock(), false
+  untilTrue(300, function()
+    if B.LP:GetAttribute("CapsuleRide") ~= nil then began = os.clock() return false end
+    arrived = inOrbit() == up and B.root() ~= nil
+    return arrived or os.clock() - began > 90
+  end)
   if not arrived then return false, "the ride did not finish" end
   task.wait(2)
   return true
@@ -3481,8 +3599,9 @@ end
 -- why a visit is wanted now, or nil
 function X.stationWanted()
   local V, R = X.station, X.rk
-  if BA.help or Config.get("buildai.station") == false or V.on or os.clock() < V.waitTill or not R.coreUp() then return nil end
+  if BA.help or V.on then return nil end
   if inOrbit() then return "already aboard" end
+  if BA.site == "Street" or Config.get("buildai.station") == false or os.clock() < V.waitTill or not R.coreUp() then return nil end
   if B.LP:GetAttribute("OrbitOpen") ~= true or B.LP:GetAttribute("CapsuleRide") ~= nil then return nil end
   local plan, station = BA.core("StationPlan"), rocketSave().Station
   local ok, block = pcall(function() return plan.RideBlock(plan.Read(station), here()) end)
@@ -3599,6 +3718,7 @@ local function want()
   free:toggle({ id = "buildai.frostShop", label = "Frost crates", desc = "Spends saved Frostbytes on Frost crates. Never Robux.", default = true })
   free:toggle({ id = "buildai.workshop", label = "Santa's Workshop", desc = "Short visits while the hall has nothing to do. Paid in Cheer alone.", default = true })
   free:toggle({ id = "buildai.rocket", label = "Rocket", desc = "Picks suppliers, orders materials, hires engineers, builds, tests and launches the station core. Costs about $450B.", default = true })
+  free:toggle({ id = "buildai.flights", label = "Client flights", desc = "Rocket after rocket once the station is up: signs launch orders, loads their pallets and flies. About $75B a flight.", default = true })
   free:toggle({ id = "buildai.launchSoon", label = "Launch soon", desc = "Skips the extra inspections and engine tests for the next launch, about 5 in 100 less likely to arrive. Turns itself off.", default = false })
   free:toggle({ id = "buildai.watchLaunch", label = "Watch the launch", desc = "Takes you to the launch console and opens the game's broadcast, about two and a half minutes.", default = true })
   free:toggle({ id = "buildai.station", label = "Station", desc = "Rides up once the core stands: opens the wings, wires the racks, racks the servers, rides down.", default = true })
@@ -3749,7 +3869,11 @@ local function work()
       local job = pick()
 ]====],
 [====[
-      local job = not BA.settling(W) and pick() or nil
+      -- (aboard the station only its own visit is worked; elsewhere away from the farm nothing is)
+      local job = nil
+      if BA.adrift() then
+        if B.LP:GetAttribute("SiteLive") == "Orbit" and BA.extra.stationJob then job = BA.extra.stationJob() end
+      elseif not BA.hallAway(W) and not BA.settling(W) then job = pick() end
 ]====] },
     { [====[
         W.machines[#W.machines + 1] = entry

@@ -939,6 +939,7 @@ sub("""  free:toggle({ id = "buildai.crate", label = "Daily crate",""", """  fre
   free:toggle({ id = "buildai.frostShop", label = "Frost crates", desc = "Spends saved Frostbytes on Frost crates. Never Robux.", default = true })
   free:toggle({ id = "buildai.workshop", label = "Santa's Workshop", desc = "Short visits while the hall has nothing to do. Paid in Cheer alone.", default = true })
   free:toggle({ id = "buildai.rocket", label = "Rocket", desc = "Picks suppliers, orders materials, hires engineers, builds, tests and launches the station core. Costs about $450B.", default = true })
+  free:toggle({ id = "buildai.flights", label = "Client flights", desc = "Rocket after rocket once the station is up: signs launch orders, loads their pallets and flies. About $75B a flight.", default = true })
   free:toggle({ id = "buildai.launchSoon", label = "Launch soon", desc = "Skips the extra inspections and engine tests for the next launch, about 5 in 100 less likely to arrive. Turns itself off.", default = false })
   free:toggle({ id = "buildai.watchLaunch", label = "Watch the launch", desc = "Takes you to the launch console and opens the game's broadcast, about two and a half minutes.", default = true })
   free:toggle({ id = "buildai.station", label = "Station", desc = "Rides up once the core stands: opens the wings, wires the racks, racks the servers, rides down.", default = true })
@@ -1074,7 +1075,11 @@ end
 local function work()
 ''')
 sub('''      local job = pick()
-''', '''      local job = not BA.settling(W) and pick() or nil
+''', '''      -- (aboard the station only its own visit is worked; elsewhere away from the farm nothing is)
+      local job = nil
+      if BA.adrift() then
+        if B.LP:GetAttribute("SiteLive") == "Orbit" and BA.extra.stationJob then job = BA.extra.stationJob() end
+      elseif not BA.hallAway(W) and not BA.settling(W) then job = pick() end
 ''')
 # the flight computers: their cases stay out of the farm's machines, their parts out of the sale
 sub("""        W.machines[#W.machines + 1] = entry

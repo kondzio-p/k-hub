@@ -435,7 +435,25 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
     check("flight: rolls out", step() == "Move RollOut") for _, one in pairs(v.Sections) do one.At = "Pad" end
     check("flight: launches", step() == "Launch" and asked[#asked][1] == "FlightIntent" and conf["buildai.launchSoon"] == false) conf["buildai.launchSoon"] = nil v.Flight = {} check("flight: nothing in the air", step() == nil) v.Flight = nil
     core, away, R.wait = true, true, {} check("flight: brings the booster in", step() == "Move Recover") away = false
-    check("flight: nothing more is spent after the core", step() == nil)
+    conf["buildai.flights"] = false check("flight: switched off, nothing more is spent after the core", step() == nil) conf["buildai.flights"] = nil
+    do -- clients' pallets, rocket after rocket
+      local lying, keep = {}, R.clients R.clients = function() return lying end
+      local now = workspace.GetServerTimeNow()
+      for _, one in pairs(v.Sections) do one.At = "Floor" end v.Manifest, v.Queue, R.wait = {}, {}, {}
+      DATA.Rocket.Flight.Letters = { Signed = { { N = 14, Pallets = 8, Flown = 1, Lost = 0, Due = now + 9e4 } }, Offers = { { N = 12, Pallets = 2, At = now }, { N = 13, Pallets = 8, At = now }, { N = 11, Pallets = 2, At = now - 7150 } } }
+      lying = { [14] = 7 }
+      check("clients: the order's pallets go aboard", step() == "CrewLoad Client" and asked[#asked][4] == 7 and asked[#asked][5] == 14) lying = {} for i = 1, 7 do v.Manifest[i] = { K = "Client", L = 14 } end
+      check("clients: one short, the smallest offer that is enough is signed", step() == "Sign 12") lying = { [12] = 2 } table.insert(DATA.Rocket.Flight.Letters.Signed, { N = 12, Pallets = 2, Flown = 0, Lost = 0, Due = now + 9e4 })
+      check("clients: never a ninth pallet", step() == "CrewLoad Client" and asked[#asked][4] == 1 and asked[#asked][5] == 12) lying = { [12] = 1 } v.Manifest[8] = { K = "Client", L = 12 }
+      check("clients: full, rolls out", step() == "Move RollOut") for _, one in pairs(v.Sections) do one.At = "Pad" end check("clients: and launches", step() == "Launch")
+      for _, one in pairs(v.Sections) do one.At = "Floor" end v.Manifest, R.wait, lying = { 1, 2, 3, 4, 5 }, {}, {} DATA.Rocket.Flight.Letters = { Signed = {}, Offers = {} }
+      check("clients: half full waits for an offer", step() == nil) local at = clock clock = clock + 1000 check("clients: but not for ever", step() == "Move RollOut")
+      v.Manifest, R.wait = { 1, 2 }, {} step() clock = clock + 1000 check("clients: never with next to nothing aboard", step() == nil)
+      DATA.Rocket.Flight.Letters = nil srules.SectionOrder = { "UpperStage", "EngineBay" } local real = SU.Needs SU.Needs = function() return { { Why = "NoLot", Material = "Alloy", Price = 5 } } end R.wait = {}
+      check("clients: the next upper stage's material is ordered ahead, no other", step() == "Order UpperStage") R.wait["lotUpperStageAlloy"] = math.huge check("clients: only that", step() == nil)
+      SU.Needs, srules.SectionOrder, R.clients, v.Manifest, R.wait = real, {}, keep, {}, {}
+      BA.site = "Street" check("rocket: not worked from the warehouse", step() == nil) BA.site = "Desert"
+    end
     -- the flight computer: kept apart, bought, put together and carried over
     core = false v.Sections.Avionics.At = "Floor" v.Computers = {} BA.site = "Desert" R.missing = 3
     check("computer: its case is kept out of the farm", BA.flightNode({ id = "NodeN4" }) and not BA.flightNode({ id = "NodeN4", racked = true }) and not BA.flightNode({ id = "NodeGenB" }))
@@ -544,9 +562,30 @@ do -- the launch watched and the station visited
   check("station: wing, power, coolant, server, network, switch", table.concat(hooks, " ") == "cord hose node up on" and calls[2] == "StationIntent Open S1")
   check("station: up and home again", calls[1] == "CapsuleIntent Ride Up" and calls[#calls] == "CapsuleIntent Ride Down" and BA.site == "Desert" and X.station.on == false)
   clock = clock + 700 check("station: no second visit for nothing", want() == nil) LP.attrs.OrbitShape = "new" check("station: something new aboard", want() ~= nil)
+  do -- a slow ride: the hall is packed away first, a minute and a half and more
+    local real, wait_, at = BA.call, task.wait, nil
+    BA.call = function(name, what, a) if what == "Ride" and a == "Up" then calls[#calls + 1] = "slow" LP.attrs.CapsuleRide = "Up" at = clock + 160 return true end return real(name, what, a) end
+    task.wait = function(...) if at and clock > at then at, LP.attrs.CapsuleRide, LP.attrs.SiteLive = nil, nil, "Orbit" end return wait_(...) end
+    LP.attrs.OrbitShape = "slow" local one = want() check("station: a slow ride starts", one ~= nil) one.run()
+    check("station: is waited for, then visited", calls[#calls] == "CapsuleIntent Ride Down" and BA.site == "Desert") BA.call, task.wait, LP.attrs.OrbitShape = real, wait_, "newer" clock = clock + 700
+  end
   BA.call = function() return false, "Electrician", "busy" end want().run() check("station: a refused ride leaves the farm where it was", BA.site == "Desert" and X.station.waitTill > clock and want() == nil)
   LP.attrs.SiteLive, LP.attrs.OrbitOpen, LP.attrs.OrbitShape = live, nil, nil
   BA.call, BA.core, BA.goNear, BA.scan, BA.holding, BA.unpacked, BA.forgetSite, R.place, R.coreUp, X.broadcast, X.capsule, DATA.Rocket, workspace.GetServerTimeNow, B.root, BA.site, K.cordRack, K.plumbRack, K.uplink, K.rackNode, BA.powerOn, BA.pivotOf, X.stationNote = table.unpack(kept, 1, 22)
+end
+do -- away from the hall: found again without its mark, and never worked while it is packed away
+  local keep = { BA.site, BA.arrive, BA.forgetSite, bal.Sites, LP.attrs.SiteLive, BA.siteWanted, BA.landOf, BA.desert.site, HALL.attrs.OwnerUserId, HALL.attrs.OwnerAway, BA.delivery.state, BA.desert.hallBuilt, BA.siteAt, BA.siteBad, BA.W }
+  bal.Sites = { Sites = { Desert = { Center = Vector3.new(0, 0, -6000) } } } BA.desert.hallBuilt = function() return true end
+  HALL.attrs.OwnerUserId, HALL.attrs.OwnerAway = nil, nil BA.forgetSite = function() end BA.delivery.state = "ok"
+  BA.site, BA.siteAt, LP.attrs.SiteLive = "Street", 0, "Street" BA.siteBad = { Street = 0, Desert = 0 }
+  check("away: the hall is wanted although no lot is marked", BA.landOf("Desert") == nil and BA.siteWanted() == "Desert")
+  local went = {} BA.arrive = function(lot, spot) went[#went + 1] = lot or spot HALL.attrs.OwnerUserId = 777123 LP.attrs.SiteLive = "Desert" return true end BA.W = { held = {}, racks = {} }
+  check("away: by the road, then to the plot the game hands out", BA.chooseSite() == true and BA.site == "Desert" and went[1].Z == -6000 and went[2] == HALL)
+  check("adrift: not in the hall", BA.adrift() == false) LP.attrs.SiteLive = "Orbit" check("adrift: aboard the station", BA.adrift() == true) clock = clock + 100 check("adrift: for as long as it takes", BA.adrift() == true and BA.site == "Desert" and BA.chooseSite() == false)
+  LP.attrs.SiteLive, LP.attrs.CapsuleRide = "Desert", "Up" check("adrift: in the capsule", BA.adrift() == true and BA.chooseSite() == false) LP.attrs.CapsuleRide = nil check("adrift: home again", BA.adrift() == false)
+  BA.desert.site = function() return { Summary = { Compute = 5 } } end check("packed: a computing hall without racks is not worked", BA.hallAway({ racks = {} }) == true and BA.hallAway({ racks = { 1 } }) == false)
+  BA.desert.site = function() return { Summary = { Compute = 0 } } end check("packed: a new hall is", BA.hallAway({ racks = {} }) == false)
+  BA.site, BA.arrive, BA.forgetSite, bal.Sites, LP.attrs.SiteLive, BA.siteWanted, BA.landOf, BA.desert.site, HALL.attrs.OwnerUserId, HALL.attrs.OwnerAway, BA.delivery.state, BA.desert.hallBuilt, BA.siteAt, BA.siteBad, BA.W = table.unpack(keep, 1, 15)
 end
 do -- a prize is never sold as a leftover
   check("surplus: prizes stay", BA.racks.gift({ id = "NodeGenBEvergreen" }) == true and BA.racks.gift({ id = "RackR4LFrost" }) == true)
