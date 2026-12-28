@@ -265,6 +265,11 @@ function R.act(s)
     BA.goNear(where, s.gap or 4, true)
   end
   local ok, value, text = BA.call(s.remote, table.unpack(s.args))
+  -- (the server still saw the body where it was: closer, a moment for it to arrive, once more)
+  if not ok and s.at and (value == "TooFar" or value == "Go there yourself" or text == "Go there yourself") then
+    local where = R.place(s.at)
+    if where then BA.goNear(where, 4, true) task.wait(1) ok, value, text = BA.call(s.remote, table.unpack(s.args)) end
+  end
   if ok then
     R.refusal = nil
     R.wait[s.key] = os.clock() + (s.pause or 5)
@@ -290,6 +295,23 @@ function X.rocketJob()
     BA.noJudge = true
     R.act(one)
   end }
+end
+-- What the rocket waits for, for the Status page: the lots on their way or being checked, and the engineers' work.
+function X.rocketWaits()
+  local list = {}
+  if BA.help or Config.get("buildai.rocket") == false then return list end
+  local ok, s = pcall(R.read)
+  if not ok or not s then return list end
+  local coming, checking, first = 0, 0, math.huge
+  for _, lot in ipairs(s.sup.Lots) do
+    if lot.State == "Coming" then coming += 1 first = math.min(first, (tonumber(lot.Due) or s.now) - s.now)
+    elseif lot.State ~= "Stock" and lot.State ~= "Held" and lot.State ~= "Back" then checking += 1 end
+  end
+  if coming > 0 then list[#list + 1] = string.format("Rocket: %d lot%s on the way, the first %s", coming, coming == 1 and "" or "s", first < 60 and "about now" or string.format("in %d min", math.ceil(first / 60))) end
+  if checking > 0 then list[#list + 1] = string.format("Rocket: %d lot%s being checked", checking, checking == 1 and "" or "s") end
+  local head = s.v.Queue[1]
+  if head then list[#list + 1] = string.format("Rocket: the engineers are on %s %s%s", string.lower(tostring(head.Kind)), tostring(head.Section or head.What or ""), #s.v.Queue > 1 and string.format(", %d more after it", #s.v.Queue - 1) or "") end
+  return list
 end
 function X.rocketLine()
   local ok, s = pcall(R.read)

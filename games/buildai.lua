@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "73e98643",
+  version = "5dcf6807",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part 73e98643
+-- khub part 5dcf6807
 local B = ...
 ]====],
-  size = 518442,
+  size = 520702,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -1718,6 +1718,7 @@ function BA.overview()
       local jobs = (BA.bal("Contractor") or {}).Jobs or {}
       add(out.waiting, string.format("Electrician: %s%s", tostring(jobs[id] and jobs[id].Name or id), type(phase) == "string" and phase ~= "" and " (" .. string.lower(phase) .. ")" or ""))
     end
+    for _, line in ipairs(X and X.rocketWaits and X.rocketWaits() or {}) do add(out.waiting, line) end
     if X and X.savingFor then
       add(out.waiting, string.format("Cash for %s: %s of %s", tostring(X.savingFor.job and X.savingFor.job.Name or X.savingFor.id), BA.cashText(BA.cash()), BA.cashText(X.savingFor.price)))
     end
@@ -2985,6 +2986,11 @@ function R.act(s)
     BA.goNear(where, s.gap or 4, true)
   end
   local ok, value, text = BA.call(s.remote, table.unpack(s.args))
+  -- (the server still saw the body where it was: closer, a moment for it to arrive, once more)
+  if not ok and s.at and (value == "TooFar" or value == "Go there yourself" or text == "Go there yourself") then
+    local where = R.place(s.at)
+    if where then BA.goNear(where, 4, true) task.wait(1) ok, value, text = BA.call(s.remote, table.unpack(s.args)) end
+  end
   if ok then
     R.refusal = nil
     R.wait[s.key] = os.clock() + (s.pause or 5)
@@ -3010,6 +3016,23 @@ function X.rocketJob()
     BA.noJudge = true
     R.act(one)
   end }
+end
+-- What the rocket waits for, for the Status page: the lots on their way or being checked, and the engineers' work.
+function X.rocketWaits()
+  local list = {}
+  if BA.help or Config.get("buildai.rocket") == false then return list end
+  local ok, s = pcall(R.read)
+  if not ok or not s then return list end
+  local coming, checking, first = 0, 0, math.huge
+  for _, lot in ipairs(s.sup.Lots) do
+    if lot.State == "Coming" then coming += 1 first = math.min(first, (tonumber(lot.Due) or s.now) - s.now)
+    elseif lot.State ~= "Stock" and lot.State ~= "Held" and lot.State ~= "Back" then checking += 1 end
+  end
+  if coming > 0 then list[#list + 1] = string.format("Rocket: %d lot%s on the way, the first %s", coming, coming == 1 and "" or "s", first < 60 and "about now" or string.format("in %d min", math.ceil(first / 60))) end
+  if checking > 0 then list[#list + 1] = string.format("Rocket: %d lot%s being checked", checking, checking == 1 and "" or "s") end
+  local head = s.v.Queue[1]
+  if head then list[#list + 1] = string.format("Rocket: the engineers are on %s %s%s", string.lower(tostring(head.Kind)), tostring(head.Section or head.What or ""), #s.v.Queue > 1 and string.format(", %d more after it", #s.v.Queue - 1) or "") end
+  return list
 end
 function X.rocketLine()
   local ok, s = pcall(R.read)
@@ -3158,5 +3181,32 @@ function K.leftover(W)
   local O, X = BA.O, BA.extra
   if B.LP:GetAttribute("InWorkshop") == true and not (X and X.shop and X.shop.on) then return true end
   return O ~= nil and O.yield == true]====] },
+    { [====[
+local function work()
+]====],
+[====[
+function BA.settling(W)
+  BA.firstLook = BA.firstLook or os.clock()
+  if BA.settled or os.clock() - BA.firstLook > 90 then BA.settled = true return false end
+  local bolted, dead = 0, 0
+  for _, rack in ipairs(W.racks) do
+    if rack.bolted then
+      bolted += 1
+      if not rack.pduLive then dead += 1 end
+    end
+  end
+  if bolted >= 4 and dead * 2 > bolted then return true end
+  -- (a building not there yet at all is looked at again too)
+  if bolted > 0 then BA.settled = true end
+  return false
+end
+local function work()
+]====] },
+    { [====[
+      local job = pick()
+]====],
+[====[
+      local job = not BA.settling(W) and pick() or nil
+]====] },
   },
 }

@@ -1045,6 +1045,29 @@ sub("""  local O = BA.O
   if B.LP:GetAttribute("InWorkshop") == true and not (X and X.shop and X.shop.on) then return true end
   return O ~= nil and O.yield == true""")
 
+# just joined: the game puts the leads back after the machines, and the whole hall looks dead for up to a minute. Nothing is
+# plugged, unplugged or bought on that look (2026-12-28: a rack's cord was pulled for nothing right after joining again)
+sub('''local function work()
+''', '''function BA.settling(W)
+  BA.firstLook = BA.firstLook or os.clock()
+  if BA.settled or os.clock() - BA.firstLook > 90 then BA.settled = true return false end
+  local bolted, dead = 0, 0
+  for _, rack in ipairs(W.racks) do
+    if rack.bolted then
+      bolted += 1
+      if not rack.pduLive then dead += 1 end
+    end
+  end
+  if bolted >= 4 and dead * 2 > bolted then return true end
+  -- (a building not there yet at all is looked at again too)
+  if bolted > 0 then BA.settled = true end
+  return false
+end
+local function work()
+''')
+sub('''      local job = pick()
+''', '''      local job = not BA.settling(W) and pick() or nil
+''')
 COMMIT_URL = f"https://raw.githubusercontent.com/Mrzaytoon/based-hub/{COMMIT}/BasedHub.lua"
 FROM, TO = "do -- buildai.lua\n", "do -- glorybound.lua\n"
 version = hashlib.sha256(repr(edits).encode()).hexdigest()[:8]

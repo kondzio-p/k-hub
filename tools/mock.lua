@@ -338,6 +338,12 @@ do -- the season's missions and the Frost Shop
   check("season line", type(X.seasonLine()) == "string")
   BA.call, BA.bal, BA.shop, BA.row, BA.price, BA.buyable, BA.cable, BA.buy, BA.orderRoom, BA.cash, BA.rigs.O, DATA.Season, D.full = table.unpack(keepers, 1, 13)
 end
+do -- just joined: a hall without its leads yet is left alone, for a while
+  local function racks(live) local out = {} for i = 1, 6 do out[i] = { bolted = true, pduLive = i <= live } end return { racks = out } end
+  BA.settled, BA.firstLook = nil, nil check("join: a dead hall is waited for", BA.settling(racks(0)) == true) check("join: then worked in", BA.settling(racks(6)) == false)
+  check("join: only at the start", BA.settling(racks(0)) == false) BA.settled, BA.firstLook = nil, clock check("join: one dead rack is a job", BA.settling(racks(5)) == false)
+  BA.settled, BA.firstLook = nil, clock BA.settling(racks(0)) clock = clock + 91 check("join: not for ever", BA.settling(racks(0)) == false)
+end
 do -- the rocket: the steps in their order, on small rules of the same shape (the whole build is tried on the game's own rules elsewhere)
   local X = BA.extra local R = X.rk
   local kept = { BA.call, BA.core, BA.bal, BA.cash, BA.holding, workspace.GetServerTimeNow, DATA.Rocket, DATA.Staff, R.place, BA.goNear }
@@ -384,6 +390,10 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
   v.Queue, bay.Insp, v.Issues = {}, 2, { { Section = "EngineBay" } } check("rocket: fixes what is known", step() == "FixAll EngineBay") v.Issues = {}
   check("rocket: to the stand", step() == "Move ToStand") bay.At = "Stand" check("rocket: test fire", step() == "Fire EngineFire") bay.Fires.EngineFire = 2 check("rocket: back in", step() == "Move ToFloor") bay.At = "Floor"
   check("rocket: then nothing", step() == nil and type(X.rocketLine()) == "string")
+  sup.Lots = { { N = 2, State = "Coming", Due = 1000 + 600 }, { N = 3, State = "Coming", Due = 1000 + 900 } } v.Queue = { { Kind = "Inspect", Section = "EngineBay" } }
+  local waits = X.rocketWaits() check("status: the rocket's lots and work", waits[1] == "Rocket: 2 lots on the way, the first in 10 min" and waits[2] == "Rocket: the engineers are on inspect EngineBay") sup.Lots, v.Queue = {}, {}
+  do local real, n = BA.call, 0 BA.call = function() n = n + 1 if n == 1 then return false, "Go there yourself" end return true, { Sample = {} } end
+    R.refusal = nil R.act({ key = "far", name = "Far", remote = "RocketIntent", args = { "Hand", "EngineBay", 1 }, at = "Spot_EngineBay" }) check("rocket: too far is tried again closer", n == 2 and R.refusal == nil) BA.call = real end
   v.Damaged.Stand, answer = true, false step() check("rocket: a refusal is shown and waited out", R.refusal ~= nil and X.rocketJob() == nil)
   BA.call, BA.core, BA.bal, BA.cash, BA.holding, workspace.GetServerTimeNow, DATA.Rocket, DATA.Staff, R.place, BA.goNear = table.unpack(kept, 1, 10)
   LP.attrs.RocketOpen, LP.attrs.ChiefHired = nil, nil

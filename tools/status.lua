@@ -98,6 +98,7 @@ function BA.overview()
       local jobs = (BA.bal("Contractor") or {}).Jobs or {}
       add(out.waiting, string.format("Electrician: %s%s", tostring(jobs[id] and jobs[id].Name or id), type(phase) == "string" and phase ~= "" and " (" .. string.lower(phase) .. ")" or ""))
     end
+    for _, line in ipairs(X and X.rocketWaits and X.rocketWaits() or {}) do add(out.waiting, line) end
     if X and X.savingFor then
       add(out.waiting, string.format("Cash for %s: %s of %s", tostring(X.savingFor.job and X.savingFor.job.Name or X.savingFor.id), BA.cashText(BA.cash()), BA.cashText(X.savingFor.price)))
     end
