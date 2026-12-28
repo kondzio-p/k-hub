@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "92299b21",
+  version = "61ead95f",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part 92299b21
+-- khub part 61ead95f
 local B = ...
 ]====],
-  size = 559124,
+  size = 559255,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -221,6 +221,8 @@ function BA.hallAway(W)
 end
 -- What was worked out for the other building is forgotten: bay names and circuit numbers repeat between the two.
 function BA.forgetSite()
+  -- (a building just unpacked has its power a little later: BA.settling waits for it again)
+  BA.firstLook, BA.settled = nil, nil
   BA.lotModel, BA.W = nil, nil
   table.clear(BA.tries)
   local G, K, R = BA.rigs, BA.racks, BA.runner

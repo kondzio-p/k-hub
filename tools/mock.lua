@@ -603,6 +603,11 @@ do -- away from the hall: found again without its mark, and never worked while i
   BA.desert.site = function() return { Summary = { Compute = 0 } } end check("packed: a new hall is", BA.hallAway({ racks = {} }) == false)
   BA.site, BA.arrive, BA.forgetSite, bal.Sites, LP.attrs.SiteLive, BA.siteWanted, BA.landOf, BA.desert.site, HALL.attrs.OwnerUserId, HALL.attrs.OwnerAway, BA.delivery.state, BA.desert.hallBuilt, BA.siteAt, BA.siteBad, BA.W = table.unpack(keep, 1, 15)
 end
+do -- back from another building the power is waited for again
+  local first, settled = BA.firstLook, BA.settled local dark = { racks = {} } for i = 1, 6 do dark.racks[i] = { bolted = true, pduLive = false } end
+  BA.settled = true check("settling: a hall long worked is worked", BA.settling(dark) == false) BA.forgetSite() check("settling: just unpacked, its power is waited for", BA.settling(dark) == true)
+  clock = clock + 91 check("settling: a minute and a half at most", BA.settling(dark) == false) BA.firstLook, BA.settled = first, settled
+end
 do -- a prize is never sold as a leftover
   check("surplus: prizes stay", BA.racks.gift({ id = "NodeGenBEvergreen" }) == true and BA.racks.gift({ id = "RackR4LFrost" }) == true)
 end

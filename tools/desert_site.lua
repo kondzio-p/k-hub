@@ -200,6 +200,8 @@ function BA.hallAway(W)
 end
 -- What was worked out for the other building is forgotten: bay names and circuit numbers repeat between the two.
 function BA.forgetSite()
+  -- (a building just unpacked has its power a little later: BA.settling waits for it again)
+  BA.firstLook, BA.settled = nil, nil
   BA.lotModel, BA.W = nil, nil
   table.clear(BA.tries)
   local G, K, R = BA.rigs, BA.racks, BA.runner
