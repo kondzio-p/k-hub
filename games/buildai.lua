@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "3b70b67f",
+  version = "0c5dc758",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part 3b70b67f
+-- khub part 0c5dc758
 local B = ...
 ]====],
-  size = 549121,
+  size = 550267,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -2734,6 +2734,10 @@ local R = X.rk
 -- (four looks cost engineers' time alone and lift a flight from about 75 to over 80 in 100; the whole rocket's static fire can lose all of it
 -- and gains less than that, so it is left out)
 R.LOOKS, R.BURNS = 4, { EngineFire = 4, UpperFire = 2 }
+-- "Launch soon": the player will not wait for the checks beyond the usual two. Known flaws are still fixed and the cargo still loaded first.
+function R.soon() return Config.get("buildai.launchSoon") == true end
+function R.looks() return R.soon() and math.min(2, R.LOOKS) or R.LOOKS end
+function R.burns(fire) return R.soon() and math.min(2, R.BURNS[fire]) or R.BURNS[fire] end
 local CLASSES = { "Good", "Fair", "Shoddy", "BaitSwitch", "Counterfeit" }
 function R.read()
   local RK, SU, CR, data = BA.core("Rocket"), BA.core("Suppliers"), BA.core("Crew"), BA.data()
@@ -2947,7 +2951,7 @@ function R.build(s)
     end
     for _, section in ipairs(rules.Sections) do
       local one = v.Sections[section.Id]
-      if one and one.Done > 0 and one.At == "Floor" and one.Insp < R.LOOKS and queued(v, "Inspect", section.Id) == 0 and free("inspect" .. section.Id) then
+      if one and one.Done > 0 and one.At == "Floor" and one.Insp < R.looks() and queued(v, "Inspect", section.Id) == 0 and free("inspect" .. section.Id) then
         return step("inspect" .. section.Id, "Inspect " .. section.Id, "RocketIntent", { "Inspect", section.Id })
       end
     end
@@ -2972,11 +2976,11 @@ function R.build(s)
       for _, issue in ipairs(v.Issues) do clean = clean and issue.Section ~= id end
       for _, item in ipairs(v.Queue) do clean = clean and item.Section ~= id end
       local burns = one.Fires[fire] or 0
-      if one.At == "Floor" and clean and burns < R.BURNS[fire] and free("stand" .. id) and RK.CanMove(v, "ToStand", s.ctx, id) then
+      if one.At == "Floor" and clean and burns < R.burns(fire) and free("stand" .. id) and RK.CanMove(v, "ToStand", s.ctx, id) then
         return step("stand" .. id, "Take " .. id .. " to the test stand", "RocketIntent", id == "EngineBay" and { "Move", "ToStand" } or { "Move", "ToStand", id })
-      elseif one.At == "Stand" and clean and burns < R.BURNS[fire] and free(fire) and RK.CanFire(v, fire, s.ctx) and R.place(rules.Tests[fire].Console) then
+      elseif one.At == "Stand" and clean and burns < R.burns(fire) and free(fire) and RK.CanFire(v, fire, s.ctx) and R.place(rules.Tests[fire].Console) then
         return step(fire, "Test fire: " .. id, "RocketIntent", { "Fire", fire }, { at = rules.Tests[fire].Console, gap = 4, cost = rules.Tests[fire].Price, pause = 60, note = "Rocket: test fire of the " .. (id == "EngineBay" and "engine bay" or "upper stage") .. "." })
-      elseif one.At == "Stand" and burns >= R.BURNS[fire] and free("floor" .. id) and RK.CanMove(v, "ToFloor", s.ctx, id) then
+      elseif one.At == "Stand" and burns >= R.burns(fire) and free("floor" .. id) and RK.CanMove(v, "ToFloor", s.ctx, id) then
         return step("floor" .. id, "Bring " .. id .. " back", "RocketIntent", id == "EngineBay" and { "Move", "ToFloor" } or { "Move", "ToFloor", id })
       end
     end
@@ -3107,8 +3111,8 @@ function R.sound(s)
   if #v.Issues > 0 or #v.Queue > 0 or v.Fire then return false end
   for _, section in ipairs(s.rules.Sections) do
     local one = v.Sections[section.Id]
-    if not one or one.Done <= 0 or one.At ~= "Floor" or one.Insp < R.LOOKS then return false end
-    if section.Id == "EngineBay" and (one.Fires.EngineFire or 0) < R.BURNS.EngineFire or section.Id == "UpperStage" and (one.Fires.UpperFire or 0) < R.BURNS.UpperFire then return false end
+    if not one or one.Done <= 0 or one.At ~= "Floor" or one.Insp < R.looks() then return false end
+    if section.Id == "EngineBay" and (one.Fires.EngineFire or 0) < R.burns("EngineFire") or section.Id == "UpperStage" and (one.Fires.UpperFire or 0) < R.burns("UpperFire") then return false end
   end
   return true
 end
@@ -3130,6 +3134,15 @@ function R.fly(s)
   local built = 0
   for _, one in pairs(v.Sections) do if one.Done > 0 then built += 1 end end
   if built < 6 then return nil end
+  -- (launching soon: inspections past the usual two come off the engineers' list, so the loading is next)
+  if R.soon() then
+    for _, item in ipairs(v.Queue) do
+      local one = item.Kind == "Inspect" and v.Sections[item.Section]
+      if one and one.Insp >= R.looks() and free("cancel" .. tostring(item.Id)) then
+        return step("cancel" .. tostring(item.Id), "Skip an extra inspection", "RocketIntent", { "Cancel", item.Id }, { pause = 30 })
+      end
+    end
+  end
   -- the landing pad: without one the lower half of the rocket is lost
   local landing = type(range.Landing) == "table" and range.Landing or {}
   if not s.has.Landing and (tonumber(landing.Phase) or 0) == 0 and s.cash >= 15e9 and free("landing") then
@@ -3170,7 +3183,7 @@ function R.fly(s)
   elseif onPad and not moving and aboard > 0 and ready and free("launch") then
     local ok, why, _, price = F.CanLaunch(v, state, { Now = s.now, Cash = s.cash })
     if ok then
-      return step("launch", "Launch", "FlightIntent", { "Launch" }, { at = "LaunchConsole", gap = 4, pause = 300, cost = price, note = "Rocket: launch! " .. BA.cashText(price or 0) .. " of propellant." })
+      return step("launch", "Launch", "FlightIntent", { "Launch" }, { at = "LaunchConsole", gap = 4, pause = 300, cost = price, done = function() Config.set("buildai.launchSoon", false) end, note = "Rocket: launch! " .. BA.cashText(price or 0) .. " of propellant." })
     elseif why == "PadDamaged" then
       return free("rollback") and step("rollback", "Roll the rocket back", "RocketIntent", { "Move", "RollBack" }, { pause = 60 }) or nil
     end
@@ -3252,7 +3265,7 @@ function X.rocketWaits()
     local F = BA.core("Flight")
     if F and F.Miss(F.Read(save.Flight), nil) > 0.11 then need[#need + 1] = "landing practice" end
     local looks = 0
-    for _, one in pairs(s.v.Sections) do looks += math.max(0, R.LOOKS - one.Insp) end
+    for _, one in pairs(s.v.Sections) do looks += math.max(0, R.looks() - one.Insp) end
     if looks > 0 then need[#need + 1] = string.format("%d inspection%s", looks, looks == 1 and "" or "s") end
     if #s.v.Issues > 0 then need[#need + 1] = "fixes" end
     if s.RK.Moving(s.v, s.now) then need[#need + 1] = "the move" end
@@ -3586,6 +3599,7 @@ local function want()
   free:toggle({ id = "buildai.frostShop", label = "Frost crates", desc = "Spends saved Frostbytes on Frost crates. Never Robux.", default = true })
   free:toggle({ id = "buildai.workshop", label = "Santa's Workshop", desc = "Short visits while the hall has nothing to do. Paid in Cheer alone.", default = true })
   free:toggle({ id = "buildai.rocket", label = "Rocket", desc = "Picks suppliers, orders materials, hires engineers, builds, tests and launches the station core. Costs about $450B.", default = true })
+  free:toggle({ id = "buildai.launchSoon", label = "Launch soon", desc = "Skips the extra inspections and engine tests for the next launch, about 5 in 100 less likely to arrive. Turns itself off.", default = false })
   free:toggle({ id = "buildai.watchLaunch", label = "Watch the launch", desc = "Takes you to the launch console and opens the game's broadcast, about two and a half minutes.", default = true })
   free:toggle({ id = "buildai.station", label = "Station", desc = "Rides up once the core stands: opens the wings, wires the racks, racks the servers, rides down.", default = true })
   local stationLine = free:note({ icon = "info", text = "" })

@@ -425,8 +425,15 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
     local waits = X.rocketWaits() check("status: what the launch waits for", waits[#waits] == "Rocket: the launch waits for the landing pad, landing practice")
     has = true check("flight: not before 90 in 100", step() == nil) miss = 0.1 waits = X.rocketWaits() check("status: ready to go", not (waits[#waits] or ""):find("practice"))
     v.Issues = { { Section = "Legs" } } check("flight: never with a known flaw", step() ~= "Move RollOut") v.Issues = {} R.wait = {} DATA.Rocket.Flight.Practice = nil check("flight: practises on past 90", step() == "Practice") DATA.Rocket.Flight.Practice = {}
+    do
+      local keep = R.LOOKS R.LOOKS = 4 for _, one in pairs(v.Sections) do one.Insp = 4 end v.Sections.Legs.Insp = 3 v.Queue = { { Kind = "Inspect", Section = "Legs", Id = 38 }, { Kind = "Load", Id = 42, Pallets = {} } }
+      check("soon: off, the inspection stays", step() == nil) conf["buildai.launchSoon"] = true
+      check("soon: the extra inspection is skipped", step() == "Cancel 38") v.Queue = { { Kind = "Load", Id = 42, Pallets = {} } }
+      check("soon: the loading is waited for", step() == nil) v.Queue = {}
+      for _, one in pairs(v.Sections) do one.Insp = 1 end check("soon: never with less than two looks", step() ~= "Move RollOut") for _, one in pairs(v.Sections) do one.Insp = 2 end v.Queue = {} R.LOOKS = keep
+    end
     check("flight: rolls out", step() == "Move RollOut") for _, one in pairs(v.Sections) do one.At = "Pad" end
-    check("flight: launches", step() == "Launch" and asked[#asked][1] == "FlightIntent") v.Flight = {} check("flight: nothing in the air", step() == nil) v.Flight = nil
+    check("flight: launches", step() == "Launch" and asked[#asked][1] == "FlightIntent" and conf["buildai.launchSoon"] == false) conf["buildai.launchSoon"] = nil v.Flight = {} check("flight: nothing in the air", step() == nil) v.Flight = nil
     core, away, R.wait = true, true, {} check("flight: brings the booster in", step() == "Move Recover") away = false
     check("flight: nothing more is spent after the core", step() == nil)
     -- the flight computer: kept apart, bought, put together and carried over

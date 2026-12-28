@@ -939,6 +939,7 @@ sub("""  free:toggle({ id = "buildai.crate", label = "Daily crate",""", """  fre
   free:toggle({ id = "buildai.frostShop", label = "Frost crates", desc = "Spends saved Frostbytes on Frost crates. Never Robux.", default = true })
   free:toggle({ id = "buildai.workshop", label = "Santa's Workshop", desc = "Short visits while the hall has nothing to do. Paid in Cheer alone.", default = true })
   free:toggle({ id = "buildai.rocket", label = "Rocket", desc = "Picks suppliers, orders materials, hires engineers, builds, tests and launches the station core. Costs about $450B.", default = true })
+  free:toggle({ id = "buildai.launchSoon", label = "Launch soon", desc = "Skips the extra inspections and engine tests for the next launch, about 5 in 100 less likely to arrive. Turns itself off.", default = false })
   free:toggle({ id = "buildai.watchLaunch", label = "Watch the launch", desc = "Takes you to the launch console and opens the game's broadcast, about two and a half minutes.", default = true })
   free:toggle({ id = "buildai.station", label = "Station", desc = "Rides up once the core stands: opens the wings, wires the racks, racks the servers, rides down.", default = true })
   local stationLine = free:note({ icon = "info", text = "" })
