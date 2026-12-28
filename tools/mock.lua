@@ -338,6 +338,56 @@ do -- the season's missions and the Frost Shop
   check("season line", type(X.seasonLine()) == "string")
   BA.call, BA.bal, BA.shop, BA.row, BA.price, BA.buyable, BA.cable, BA.buy, BA.orderRoom, BA.cash, BA.rigs.O, DATA.Season, D.full = table.unpack(keepers, 1, 13)
 end
+do -- the rocket: the steps in their order, on small rules of the same shape (the whole build is tried on the game's own rules elsewhere)
+  local X = BA.extra local R = X.rk
+  local kept = { BA.call, BA.core, BA.bal, BA.cash, BA.holding, workspace.GetServerTimeNow, DATA.Rocket, DATA.Staff, R.place, BA.goNear }
+  local v = { Sections = {}, Queue = {}, Issues = {}, Reports = {}, Damaged = {}, Computers = {} }
+  local sup = { Lots = {}, Visits = {}, Bids = {}, Signed = {}, Rounds = {} }
+  DATA.Rocket, DATA.Staff = { Vehicle = {}, Suppliers = {} }, {}
+  local same = { 0.5, 0.3, 0.2 } local bands = { { 1, 0.5, 1.5 } }
+  local function each(g, f, s) return { Good = g, Fair = f, Shoddy = s, BaitSwitch = s, Counterfeit = s } end
+  local srules = { Materials = { "Carbon" }, SectionOrder = { "EngineBay" }, Factor = { Good = 0.6, Fair = 1, Shoddy = 2.5 }, Draw = { Third = { Good = 0.3, Fair = 0.4, Shoddy = 0.3 },
+      Habit = { Straight = 0.5, BaitSwitch = 0.25, Counterfeit = 0.25 }, Poise = { Plain = 0.3, Polished = 0.35, Rough = 0.35 } }, Quote = { Step = 0.05, Price = each(bands, bands, bands) },
+    Paper = { Chance = { NoWarranty = each(0.2, 0.3, 0.4), BadStamp = each(0.03, 0.05, 0.3), TodayOnly = each(0.1, 0.2, 0.3), SmallPrint = each(0.1, 0.1, 0.3), ThinCard = each(0.1, 0.1, 0.2) } },
+    Sample = { Flaw = each(0.05, 0.15, 0.4), Relabel = each(0, 0, 0.4) }, Talk = { Polished = 0.9, Rough = 0.9, Chance = { Sample = each({ 0.8, 0.15, 0.05 }, same, { 0.05, 0.25, 0.7 }) } },
+    Questions = { Sample = { Lines = { { "Solid" }, { "Dodge" } } } } }
+  local rules = { Queue = { Max = 12 }, RepairOrder = { "Stand" }, Sections = { { Id = "EngineBay", Name = "Engine bay" } }, Hand = { Points = 1 }, Places = { Floor = "Spot_%s" },
+    Tests = { EngineFire = { Console = "TestConsole", Price = 2 }, UpperFire = { Console = "TestConsole", Price = 2 } } }
+  local cash, asked, handed, answer = 1000, {}, false, true
+  local RK = { Read = function() return v end, CanRepair = function(_, w) return v.Damaged[w] == true end, CanFixAll = function() return #v.Issues > 0, nil, nil, 5 end, Moving = function() return nil end,
+    CanOrder = function(_, _, _, c) return c.LotsReady == true end, CanHand = function() return v.Sections.EngineBay ~= nil and v.Sections.EngineBay.At == "Floor" and not handed end,
+    CanMove = function() return true end, CanFire = function() return true end }
+  local SU = { Read = function() return sup end, Left = function(b) return b.Said.Sample and 0 or 1 end, CanRequest = function() return true end, Ready = function() return sup.Lots[1] ~= nil and sup.Lots[1].State == "Stock" end,
+    Needs = function() return not sup.Signed.Carbon and {} or sup.Lots[1] and {} or { { Material = "Carbon", Why = "NoLot", Price = 800 } } end }
+  local CR = { Team = function() return { Count = 10, WagePerMin = 0 } end }
+  BA.core = function(n) return ({ Rocket = RK, Suppliers = SU, Crew = CR, Range = { Has = function() return true end } })[n] or kept[2](n) end
+  BA.bal = function(n) return ({ Rocket = rules, Suppliers = srules })[n] or kept[3](n) end
+  BA.cash = function() return cash end BA.holding = function() return false end R.place = function() return Vector3.new() end BA.goNear = function() return true end
+  workspace.GetServerTimeNow = function() return 1000 end
+  BA.call = function(remote, ...) asked[#asked + 1] = { remote, ... } return answer, answer and { Sample = {} } or "No", "no" end
+  local function step() clock = clock + 70 local job = X.rocketJob() if job then job.run() local c = asked[#asked] return c[2] .. (c[3] and " " .. tostring(c[3]) or "") end return nil end
+  check("rocket: not before it is open", X.rocketJob() == nil) LP.attrs.RocketOpen, LP.attrs.ChiefHired = true, 1
+  conf["buildai.rocket"] = false check("rocket: not when switched off", step() == nil) conf["buildai.rocket"] = nil
+  check("rocket: asks for quotes", step() == "Request Carbon")
+  local function bid(line) return { Material = "Carbon", Steps = 20, Warranty = true, Stamp = 0, Print = 0, Met = true, Said = { Sample = line } } end
+  sup.Bids = { Good = { Material = "Carbon", Steps = 20, Warranty = true, Said = {} }, Bad = bid(2) } R.marks.Bad = {}
+  sup.Visits = { { Material = "Carbon", Seated = true, Here = 1, Bidders = { "Good" } } }
+  check("rocket: meets a rep", step() == "Meet Good") sup.Bids.Good.Met = true check("rocket: questions them", step() == "Ask Good") sup.Bids.Good.Said.Sample = 1
+  check("rocket: a straight answer costs less than a dodge", R.judge(srules, bid(1), {}) < R.judge(srules, bid(2), {}))
+  check("rocket: a relabelled sample is a bad maker", select(2, R.judge(srules, bid(1), { "Relabel" })) > 0.99)
+  check("rocket: signs the better one", step() == "Sign Good") sup.Signed.Carbon = "Good" sup.Visits = {}
+  cash = 850 check("rocket: the reserve is kept", step() == nil) cash = 1000 check("rocket: orders the lot", step() == "Order EngineBay" and asked[#asked][1] == "SupplierIntent")
+  sup.Lots = { { N = 1, State = "Held", W = true } } check("rocket: a flawed lot goes back", step() == "SendBack 1") sup.Lots[1].W = false check("rocket: kept without a warranty", step() == "Keep 1")
+  sup.Lots[1].State = "Stock" check("rocket: builds the section", step() == "Order EngineBay" and asked[#asked][1] == "RocketIntent")
+  local bay = { Done = 1, At = "Floor", Insp = 0, Fires = {} } v.Sections.EngineBay = bay check("rocket: inspects it", step() == "Inspect EngineBay")
+  v.Queue = { { Kind = "Inspect", Section = "EngineBay" } } handed = true check("rocket: one inspection at a time", step() == nil) handed = false check("rocket: checks by hand", step() == "Hand EngineBay") handed = true
+  v.Queue, bay.Insp, v.Issues = {}, 2, { { Section = "EngineBay" } } check("rocket: fixes what is known", step() == "FixAll EngineBay") v.Issues = {}
+  check("rocket: to the stand", step() == "Move ToStand") bay.At = "Stand" check("rocket: test fire", step() == "Fire EngineFire") bay.Fires.EngineFire = 2 check("rocket: back in", step() == "Move ToFloor") bay.At = "Floor"
+  check("rocket: then nothing", step() == nil and type(X.rocketLine()) == "string")
+  v.Damaged.Stand, answer = true, false step() check("rocket: a refusal is shown and waited out", R.refusal ~= nil and X.rocketJob() == nil)
+  BA.call, BA.core, BA.bal, BA.cash, BA.holding, workspace.GetServerTimeNow, DATA.Rocket, DATA.Staff, R.place, BA.goNear = table.unpack(kept, 1, 10)
+  LP.attrs.RocketOpen, LP.attrs.ChiefHired = nil, nil
+end
 do -- Santa's Workshop: a visit, on a small set of rules of the same shape
   local X = BA.extra
   local kept = { BA.call, BA.core, BA.bal, B.root, BA.holding, workspace.GetAttribute, DATA.Workshop, B.LP.UserId }

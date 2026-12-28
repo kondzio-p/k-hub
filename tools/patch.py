@@ -245,7 +245,7 @@ sub('''  desert:slider({ id = "buildai.crewMax",''', '''  desert:toggle({ id = "
   desert:toggle({ id = "buildai.crew", label = "Hire technicians", desc = "Up to four, while orders pile up. 2M a minute each.", default = false })
   desert:toggle({ id = "buildai.upgrade", label = "Upgrade racks", desc = "Hall full: older nodes swapped for the strongest.", default = false })
   desert:slider({ id = "buildai.crewMax",''')
-sub('''ArchitectIntent = { 3, 1 }, StaffIntent = { 3, 1 },''', '''ArchitectIntent = { 3, 1 }, FiberIntent = { 3, 1 }, SeasonIntent = { 3, 4 }, WorkshopIntent = { 4, 1 }, StaffIntent = { 3, 1 },''')
+sub('''ArchitectIntent = { 3, 1 }, StaffIntent = { 3, 1 },''', '''ArchitectIntent = { 3, 1 }, FiberIntent = { 3, 1 }, SeasonIntent = { 3, 4 }, WorkshopIntent = { 4, 1 }, RocketIntent = { 2, 1 }, SupplierIntent = { 6, 4 }, StaffIntent = { 3, 1 },''')
 sub('''      if box.state == "Loose" and not box.enclosed and not covered[box.uid] and not (refusedAt''', '''      if box.contains ~= "FiberDrum" and box.state == "Loose" and not box.enclosed and not covered[box.uid] and not (refusedAt''')
 sub('''  X.savingFor = nil
   if not O.jobsAlways then return nil end
@@ -927,17 +927,22 @@ sub("""  local found
 # the season's missions and the Frost Shop (season.lua)
 sub("""local function want()
   local O = X.O
-""", (root / "tools/season.lua").read_text(encoding="utf-8") + (root / "tools/workshop.lua").read_text(encoding="utf-8") + """local function want()
+""", (root / "tools/season.lua").read_text(encoding="utf-8") + (root / "tools/workshop.lua").read_text(encoding="utf-8") + (root / "tools/rocket.lua").read_text(encoding="utf-8") + """local function want()
   local O = X.O
 """)
 sub("""  if O.crate and due("crate", 20) then
-""", """  local seasonJob = X.seasonJob() or X.frostJob() or X.workshopJob()
+""", """  local seasonJob = X.seasonJob() or X.frostJob() or X.rocketJob() or X.workshopJob()
   if seasonJob then return seasonJob end
   if (O.crate or X.crateMission()) and due("crate", 20) then
 """)
 sub("""  free:toggle({ id = "buildai.crate", label = "Daily crate",""", """  free:toggle({ id = "buildai.missions", label = "Season missions", desc = "Orders the cheapest parts a mission asks for and sells them again. Swaps one it cannot do.", default = true })
   free:toggle({ id = "buildai.frostShop", label = "Frost crates", desc = "Spends saved Frostbytes on Frost crates. Never Robux.", default = true })
   free:toggle({ id = "buildai.workshop", label = "Santa's Workshop", desc = "Short visits while the hall has nothing to do. Paid in Cheer alone.", default = true })
+  free:toggle({ id = "buildai.rocket", label = "Rocket", desc = "Picks suppliers, orders materials, hires engineers, builds, inspects and tests. Costs about $300B.", default = true })
+  local rocketLine = free:note({ icon = "info", text = "" })
+  Motion.every(function()
+    if rocketLine.frame.Parent and Window.anyOpen() then rocketLine.set(X.rocketLine()) end
+  end, 0.5, "buildai.rocketLine")
   local shopLine = free:note({ icon = "info", text = "" })
   Motion.every(function()
     if shopLine.frame.Parent and Window.anyOpen() then shopLine.set(X.shopLine()) end
@@ -961,7 +966,7 @@ sub("""  desert:button({ id = "buildai.siteReport",""", """  desert:toggle({ id 
     if B.alive and Config.get("buildai.readCode") ~= false then BA.readVersion() end
   end)
   desert:button({ id = "buildai.siteReport",""")
-sub("""  for _, id in ipairs({ "codes", "crate", "move",""", """  for _, id in ipairs({ "missions", "frostShop", "workshop", "season", "codes", "crate", "move",""")
+sub("""  for _, id in ipairs({ "codes", "crate", "move",""", """  for _, id in ipairs({ "missions", "frostShop", "workshop", "rocket", "season", "codes", "crate", "move",""")
 
 # after the update of 2026-12-28 (game version 966)
 # a string of lights comes in a box that is carried to a wall, never opened: left alone for good
