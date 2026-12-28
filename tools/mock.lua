@@ -338,6 +338,56 @@ do -- the season's missions and the Frost Shop
   check("season line", type(X.seasonLine()) == "string")
   BA.call, BA.bal, BA.shop, BA.row, BA.price, BA.buyable, BA.cable, BA.buy, BA.orderRoom, BA.cash, BA.rigs.O, DATA.Season, D.full = table.unpack(keepers, 1, 13)
 end
+do -- Santa's Workshop: a visit, on a small set of rules of the same shape
+  local X = BA.extra
+  local kept = { BA.call, BA.core, BA.bal, B.root, BA.holding, workspace.GetAttribute, DATA.Workshop, B.LP.UserId }
+  B.LP.UserId = 7 conf["buildai.missions"] = false conf["buildai.frostShop"] = false
+  local save = { Halls = 1, Crate = 0, Cheer = 20, Total = 5, Bays = { 1, 0 }, Letters = { N = 1, Done = 0 }, Socks = {}, Own = {} }
+  local function copy(s) local o = {} for k, v in pairs(s) do o[k] = type(v) == "table" and copy(v) or v end return o end
+  local WS WS = { Data = { Id = "W", Enabled = true, Until = 1e12, Stockings = { { Gifts = 5 } }, Milestones = { 100 }, Board = {} },
+    Phase = function() return "Live" end, Read = function(raw) return raw and copy(raw) end, Settle = function(s) return s end,
+    Rate = function(s) return s.Bays[1] + s.Bays[2] end, Deck = function() return 1, { 3, 1, 2 } end,
+    Sock = function(s, _, n) if s.Socks[n] or s.Total < 5 then return false, "NotReached" end s = copy(s) s.Socks[n] = true return true, s, {} end,
+    Ring = function(s) if s.Total < 100 then return false, "NotReached" end s = copy(s) s.Done = true return true, s, {} end,
+    Answer = function(s, _, who, done, choice) if who ~= 7 or done ~= s.Letters.Done or s.Letters.N < 1 then return false, "Stale" end s = copy(s) s.Letters.N = 0 s.Cheer = s.Cheer + (choice == 2 and 10 or 1) return true, s, {} end,
+    Order = function(s) if s.Crate ~= 0 then return false, "CrateWaiting" elseif s.Bays[2] > 0 then return false, "HallFull" elseif s.Cheer < 15 then return false, "Short" end s = copy(s) s.Cheer = s.Cheer - 15 s.Crate = 2 return true, s, { Bay = 2, Cost = 15 } end,
+    Set = function(s, _, bay) if bay ~= s.Crate then return false, "NotLit" end s = copy(s) s.Bays[bay] = 1 s.Crate = 0 return true, s, { Bay = bay } end,
+    LevelUp = function(s, _, bay, level) if s.Bays[bay] ~= level or level >= 3 then return false, "MachineFull" elseif s.Cheer < 6 then return false, "Short" end s = copy(s) s.Cheer = s.Cheer - 6 s.Bays[bay] = level + 1 return true, s, { Cost = 6 } end,
+    Hire = function() return false, "Owned" end }
+  DATA.Workshop = { W = save }
+  BA.core = function(name) if name == "Workshop" then return WS end return kept[2](name) end
+  local spot = { At = { 1, 0, 1 }, Front = { 1, 0, 0 } }
+  BA.bal = function(name) if name == "WorkshopWorld" then return { Slots = {}, Bays = { spot, spot }, Posts = { { 1, 0, 1 } }, Bells = { { 1, 0, 1 } }, Targets = { Sock = spot, Desk = spot, Board = spot } } end return kept[3](name) end
+  local body = { Position = Vector3.new(0, 500, 0) } B.root = function() return body end BA.holding = function() return nil end
+  workspace.GetAttribute = function(_, k) if k == "WorkshopOn" then return true end return kept[6](workspace, k) end
+  local calls, full = {}, false
+  BA.call = function(name, what, a, b)
+    calls[#calls + 1] = what
+    if what == "Enter" then if full then return false, "Full", "full right now" end LP.attrs.InWorkshop = true return true, { Origin = body.Position } end
+    if what == "Leave" then LP.attrs.InWorkshop = nil return true end
+    check("workshop: on its own rules, inside", name == "WorkshopIntent" and LP.attrs.InWorkshop == true)
+    local fn = ({ Level = WS.LevelUp })[what] or WS[what] local ok, new, info
+    if what == "Answer" then ok, new, info = fn(save, 0, 7, a, b) else ok, new, info = fn(save, 0, a, b) end
+    if ok then save = new DATA.Workshop.W = new end return ok, ok and info or new
+  end
+  LP.attrs.WorkshopOpen = true
+  local want for _, part in ipairs(BA.parts) do if part.id == "extra" then want = part.want end end
+  local function visit() clock = clock + 700 local job = want() return job and job.name == "Visit Santa's Workshop" and job or nil end
+  LP.attrs.InWorkshop = true check("workshop: the farm waits while the player is there alone", BA.paused() == true and visit() == nil) LP.attrs.InWorkshop = nil
+  conf["buildai.workshop"] = false check("workshop: not when switched off", visit() == nil) conf["buildai.workshop"] = nil
+  full = true local job = visit() check("workshop: a visit", job ~= nil) job.run()
+  check("workshop: a full one is left for ten minutes", #calls == 1 and X.shop.on == false and X.shop.waitTill > clock) full = false
+  job = visit() job.run()
+  check("workshop: stocking, letter, machine and levels", save.Socks[1] == true and save.Letters.N == 0 and save.Bays[2] >= 1 and save.Crate == 0 and save.Cheer < 6)
+  check("workshop: home again", calls[#calls] == "Leave" and LP.attrs.InWorkshop == nil and X.shop.on == false and BA.paused() == false)
+  check("workshop: no visit for nothing", visit() == nil)
+  save.Total = 100 job = visit() check("workshop: the bell", job ~= nil) job.run() check("workshop: rung, then finished", save.Done == true and visit() == nil and type(X.shopLine()) == "string")
+  BA.call, BA.core, BA.bal, B.root, BA.holding, workspace.GetAttribute, DATA.Workshop, B.LP.UserId = table.unpack(kept, 1, 8)
+  LP.attrs.WorkshopOpen = nil conf["buildai.missions"] = nil conf["buildai.frostShop"] = nil
+end
+do -- a prize is never sold as a leftover
+  check("surplus: prizes stay", BA.racks.gift({ id = "NodeGenBEvergreen" }) == true and BA.racks.gift({ id = "RackR4LFrost" }) == true)
+end
 do -- a complete hall sells what lies about
   local G, K, D2 = BA.rigs, BA.racks, BA.desert
   local kept = { G.bestNode, G.nodeTf, D2.freeBays, BA.locked, BA.site }

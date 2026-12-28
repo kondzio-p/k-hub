@@ -1,6 +1,9 @@
 import json, re, pathlib, sys
 from lupa.lua54 import LuaRuntime
 root = pathlib.Path(sys.argv[1])
+# the parts depend on nothing of each other: `test.py . mock`, `hub`, `loader` or `files` runs one, no name runs all
+ONLY = sys.argv[2] if len(sys.argv) > 2 else None
+def wanted(name): return ONLY in (None, name)
 def plain(s):
     s = re.sub(r'([A-Za-z_][\w.]*(?:\[[^\]\n]*\](?:\.\w+)*)*)\s*(\+|-|\*|/|\.\.)=(?=\s)', r'\1 = \1 \2', s)
     return s
@@ -10,8 +13,9 @@ def compiles(name, text):
     r = lua.eval("function(s,n) local f,e=load(s,n) return f~=nil,tostring(e) end")(plain(text), "="+name)
     assert r[0], (name, r); print("syntax", name, "ok")
 for name in ("loader.lua", "hub.lua", "scan.lua", "dump.lua", "games/buildai.lua"): compiles(name, (root/name).read_text(encoding="utf-8"))
-lua.globals().SECT = plain(part)
-lua.execute((root/"tools/mock.lua").read_text(encoding="utf-8"))
+if wanted("mock"):
+    lua.globals().SECT = plain(part)
+    lua.execute((root/"tools/mock.lua").read_text(encoding="utf-8"))
 
 # the whole hub, started with the farm in it
 def table(v):
@@ -75,6 +79,7 @@ def main():
     L, G = whole({}, farm=False); assert not list(G.warns.values()) and [t.title for t in G.HUB.Window.order.values()] == ["This game", "Settings"] and G.HUB.Config.get("hub.key") == "V"
     print("hub: the farm on its tabs, controls, settings taken over, search, key, anti-afk, second start, a game without a part ok")
 
+def loader():
     # the loader: build, a second start without fetching the farm, offline, a farm that changed, another game
     raw = LuaRuntime(encoding=None)
     raw.execute(b"""
@@ -97,7 +102,10 @@ loadstring = function(s, n) if n == "=KHub" then return function(o) ran = o retu
     G[b"OFF"] = False; good = G[b"FARM"]; G[b"FARM"] = good.replace(b"function BA.lot()", b"function BA.lott()"); assert not start()[0] and G[b"ran"][b"why"]
     G[b"FARM"] = good; raw.execute(b"game.GameId = 7"); assert start() == (False, 1) and G[b"ran"][b"id"] is None
     print("loader: build, saved copy, offline, changed farm and another game ok")
-if __name__ == "__main__": main()
+if __name__ == "__main__":
+    if wanted("hub"): main()
+    if wanted("loader"): loader()
+    if not wanted("files"): sys.exit()
 
 # dump.lua on a small tree: every file written, names taken out, one hanging and one failing script survived
 d = LuaRuntime()

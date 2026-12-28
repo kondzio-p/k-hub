@@ -245,7 +245,7 @@ sub('''  desert:slider({ id = "buildai.crewMax",''', '''  desert:toggle({ id = "
   desert:toggle({ id = "buildai.crew", label = "Hire technicians", desc = "Up to four, while orders pile up. 2M a minute each.", default = false })
   desert:toggle({ id = "buildai.upgrade", label = "Upgrade racks", desc = "Hall full: older nodes swapped for the strongest.", default = false })
   desert:slider({ id = "buildai.crewMax",''')
-sub('''ArchitectIntent = { 3, 1 }, StaffIntent = { 3, 1 },''', '''ArchitectIntent = { 3, 1 }, FiberIntent = { 3, 1 }, SeasonIntent = { 3, 4 }, StaffIntent = { 3, 1 },''')
+sub('''ArchitectIntent = { 3, 1 }, StaffIntent = { 3, 1 },''', '''ArchitectIntent = { 3, 1 }, FiberIntent = { 3, 1 }, SeasonIntent = { 3, 4 }, WorkshopIntent = { 4, 1 }, StaffIntent = { 3, 1 },''')
 sub('''      if box.state == "Loose" and not box.enclosed and not covered[box.uid] and not (refusedAt''', '''      if box.contains ~= "FiberDrum" and box.state == "Loose" and not box.enclosed and not covered[box.uid] and not (refusedAt''')
 sub('''  X.savingFor = nil
   if not O.jobsAlways then return nil end
@@ -927,16 +927,24 @@ sub("""  local found
 # the season's missions and the Frost Shop (season.lua)
 sub("""local function want()
   local O = X.O
-""", (root / "tools/season.lua").read_text(encoding="utf-8") + """local function want()
+""", (root / "tools/season.lua").read_text(encoding="utf-8") + (root / "tools/workshop.lua").read_text(encoding="utf-8") + """local function want()
   local O = X.O
 """)
 sub("""  if O.crate and due("crate", 20) then
-""", """  local seasonJob = X.seasonJob() or X.frostJob()
+""", """  local seasonJob = X.seasonJob() or X.frostJob() or X.workshopJob()
   if seasonJob then return seasonJob end
   if (O.crate or X.crateMission()) and due("crate", 20) then
 """)
 sub("""  free:toggle({ id = "buildai.crate", label = "Daily crate",""", """  free:toggle({ id = "buildai.missions", label = "Season missions", desc = "Orders the cheapest parts a mission asks for and sells them again. Swaps one it cannot do.", default = true })
   free:toggle({ id = "buildai.frostShop", label = "Frost crates", desc = "Spends saved Frostbytes on Frost crates. Never Robux.", default = true })
+  free:toggle({ id = "buildai.workshop", label = "Santa's Workshop", desc = "Short visits while the hall has nothing to do. Paid in Cheer alone.", default = true })
+  local shopLine = free:note({ icon = "info", text = "" })
+  Motion.every(function()
+    if shopLine.frame.Parent and Window.anyOpen() then shopLine.set(X.shopLine()) end
+  end, 1, "buildai.shopLine")
+  Motion.every(function()
+    if X.shop.stuck and not X.shop.on then X.shopLeave() end
+  end, 1 / 15, "buildai.shopHome")
   local seasonLine = free:note({ icon = "info", text = "" })
   Motion.every(function()
     if seasonLine.frame.Parent and Window.anyOpen() then seasonLine.set(X.seasonLine()) end
@@ -953,7 +961,7 @@ sub("""  desert:button({ id = "buildai.siteReport",""", """  desert:toggle({ id 
     if B.alive and Config.get("buildai.readCode") ~= false then BA.readVersion() end
   end)
   desert:button({ id = "buildai.siteReport",""")
-sub("""  for _, id in ipairs({ "codes", "crate", "move",""", """  for _, id in ipairs({ "missions", "frostShop", "season", "codes", "crate", "move",""")
+sub("""  for _, id in ipairs({ "codes", "crate", "move",""", """  for _, id in ipairs({ "missions", "frostShop", "workshop", "season", "codes", "crate", "move",""")
 
 # after the update of 2026-12-28 (game version 966)
 # a string of lights comes in a box that is carried to a wall, never opened: left alone for good
@@ -990,15 +998,21 @@ sub("""function K.leftover(W)
   end
   return racks > 0
 end
+-- (a prize of the season or the workshop is never sold as a leftover)
+function K.gift(entry)
+  local id = tostring(entry.id or entry.kind or "")
+  local row = BA.row(id)
+  return (row and row.Exclusive ~= nil and row.Exclusive ~= false) or string.find(id, "Evergreen", 1, true) ~= nil or string.find(id, "Frost", 1, true) ~= nil
+end
 function K.surplus(W)
   if not K.hallDone(W) then K.doneAt = nil return nil end
   K.doneAt = K.doneAt or os.clock()
   if os.clock() - K.doneAt < 120 then return nil end
   for _, machine in ipairs(W.machines) do
-    if machine.server and not machine.racked and machine.state == "Loose" and not BA.locked(machine) and not refusedRecently(machine.uid .. "/sell", 600) then return machine end
+    if machine.server and not machine.racked and machine.state == "Loose" and not BA.locked(machine) and not K.gift(machine) and not refusedRecently(machine.uid .. "/sell", 600) then return machine end
   end
   for _, rack in ipairs(W.racks) do
-    if not rack.bay and not rack.bolted and next(rack.rails) == nil and not BA.locked(rack) and not refusedRecently(rack.uid .. "/sell", 600) then return nil, rack end
+    if not rack.bay and not rack.bolted and next(rack.rails) == nil and not BA.locked(rack) and not K.gift(rack) and not refusedRecently(rack.uid .. "/sell", 600) then return nil, rack end
   end
   return nil
 end
@@ -1009,15 +1023,22 @@ sub("""  if O.retire and BA.may("Sell") and due("leftover", 5) then
     local node, rack = K.surplus(W)
     if node then
       return { score = 27, name = "Sell a node the hall has no place for", run = function()
+        BA.noJudge = true
         if K.sellCase(W, node) then BA.note(string.format("Sold a spare %s: every bay is taken.", tostring(node.title or "node")))
         else K.refused[node.uid .. "/sell"] = os.clock() end
       end }
     elseif rack then
-      return { score = 27, name = "Sell a rack the hall has no place for", run = function() K.sellRack(W, rack, "every bay is taken") end }
+      return { score = 27, name = "Sell a rack the hall has no place for", run = function() BA.noJudge = true K.sellRack(W, rack, "every bay is taken") end }
     end
   end
   if O.retire and BA.may("Sell") and due("leftover", 5) then
 """)
+
+# the player in Santa's Workshop on their own: the farm waits for them to come back
+sub("""  local O = BA.O
+  return O ~= nil and O.yield == true""", """  local O, X = BA.O, BA.extra
+  if B.LP:GetAttribute("InWorkshop") == true and not (X and X.shop and X.shop.on) then return true end
+  return O ~= nil and O.yield == true""")
 
 COMMIT_URL = f"https://raw.githubusercontent.com/Mrzaytoon/based-hub/{COMMIT}/BasedHub.lua"
 FROM, TO = "do -- buildai.lua\n", "do -- glorybound.lua\n"
