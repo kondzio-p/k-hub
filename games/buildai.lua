@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "2a9cfe8d",
+  version = "41436a82",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part 2a9cfe8d
+-- khub part 41436a82
 local B = ...
 ]====],
-  size = 592486,
+  size = 592646,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -3926,10 +3926,12 @@ function X.stationStep(W)
   end
   local zones
   for _, box in ipairs(W.empties or {}) do
-    if box.role == "Pallet" and box.flat and box.state == "Loose" and box.model and not refused(box.uid .. "/clear", 120) then
+    -- (told by Flat alone: the game gives folded boards, Box_PalletFlat, no role of their own. Seen on 2026-12-30.)
+    if box.flat and box.state == "Loose" and box.model and not refused(box.uid .. "/clear", 120) then
       zones = zones or X.zones()
       local at = BA.pivotOf(box.model)
-      if at and X.inLock(at, zones) then
+      -- (with a bin aboard they all go, wherever they lie)
+      if W.bin and not X.station.noBin or at and X.inLock(at, zones) then
         return { name = "Clear the cargo lock", run = function() K.refused[box.uid .. "/clear"] = os.clock() X.clearBoards(W, box) end }
       end
     end
@@ -4082,7 +4084,7 @@ function X.stationNote()
   V.count = string.format("%d racks, %d with power, %d servers on rails, %d running, %d lying about", #W.racks, live, rails, running, lying)
   local zones, boards, inside = X.zones(), 0, 0
   for _, box in ipairs(W.empties or {}) do
-    if box.role == "Pallet" and box.flat and box.model then
+    if box.flat and box.model then
       boards += 1
       local at = BA.pivotOf(box.model)
       if at and X.inLock(at, zones) then inside += 1 end

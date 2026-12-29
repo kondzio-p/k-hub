@@ -246,10 +246,12 @@ function X.stationStep(W)
   end
   local zones
   for _, box in ipairs(W.empties or {}) do
-    if box.role == "Pallet" and box.flat and box.state == "Loose" and box.model and not refused(box.uid .. "/clear", 120) then
+    -- (told by Flat alone: the game gives folded boards, Box_PalletFlat, no role of their own. Seen on 2026-12-30.)
+    if box.flat and box.state == "Loose" and box.model and not refused(box.uid .. "/clear", 120) then
       zones = zones or X.zones()
       local at = BA.pivotOf(box.model)
-      if at and X.inLock(at, zones) then
+      -- (with a bin aboard they all go, wherever they lie)
+      if W.bin and not X.station.noBin or at and X.inLock(at, zones) then
         return { name = "Clear the cargo lock", run = function() K.refused[box.uid .. "/clear"] = os.clock() X.clearBoards(W, box) end }
       end
     end
@@ -402,7 +404,7 @@ function X.stationNote()
   V.count = string.format("%d racks, %d with power, %d servers on rails, %d running, %d lying about", #W.racks, live, rails, running, lying)
   local zones, boards, inside = X.zones(), 0, 0
   for _, box in ipairs(W.empties or {}) do
-    if box.role == "Pallet" and box.flat and box.model then
+    if box.flat and box.model then
       boards += 1
       local at = BA.pivotOf(box.model)
       if at and X.inLock(at, zones) then inside += 1 end

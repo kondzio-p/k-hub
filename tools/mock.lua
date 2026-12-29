@@ -726,7 +726,7 @@ do -- the launch watched and the station visited
     do -- the boards of an emptied pallet: out of the lock, so the next pallet comes in
       local keep = { X.zones, X.inLock, BA.take, BA.putDown, BA.reach, BA.pivotOf, BA.keepClear, BA.site }
       local did, where, room = {}, "lock", function(zone, x) return { zone = zone, part = { Position = Vector3.new(x, 5, 0), Size = Vector3.new(10, 10, 10) } } end
-      local boards = { uid = "brd", role = "Pallet", flat = true, state = "Loose", model = { Parent = {} } }
+      local boards = { uid = "brd", id = "Box_PalletFlat", flat = true, state = "Loose", model = { Parent = {} } }
       local V4 = { racks = {}, used = {}, machines = {}, boxes = {}, empties = { boards } }
       X.zones = function() return { room("CargoLock", 0), room("Can", 90), room("Hub", 50) } end X.inLock = function(at) return at == "lock" end
       BA.pivotOf = function(m) return m == "bin" and "bin" or where end BA.take = function(b) did[#did + 1] = "take " .. b.uid return true end
@@ -736,6 +736,7 @@ do -- the launch watched and the station visited
       check("station: into the hub first", table.concat(did, ",") == "take brd,down 50" and where == "hub")
       clock = clock + 200 check("station: boards elsewhere are left", X.stationStep(V4) == nil)
       where, did, V4.bin = "lock", {}, "bin" X.stationStep(V4).run() check("station: a bin that refuses, then the floor", table.concat(did, ",") == "take brd,Recycle,down 50" and X.station.noBin == true)
+      clock, where, X.station.noBin = clock + 200, "hub", nil check("station: with a bin aboard, boards lying elsewhere go too", X.stationStep(V4) ~= nil)
       clock, where, did, X.station.noBin = clock + 200, "lock", {}, nil BA.reach = function() did[#did + 1] = "binned" return true end X.stationStep(V4).run() check("station: a bin that takes them", table.concat(did, ",") == "take brd,binned")
       clock, where, did, V4.bin = clock + 200, "lock", {}, nil BA.putDown = function() did[#did + 1] = "no" return false end X.stationStep(V4).run() check("station: no room is said, and not tried on end", X.station.refusal:find("no room", 1, true) ~= nil and X.stationStep(V4) == nil)
       BA.site = "Orbit" check("station: nothing is set down in the lock", BA.keepClear("lock") == true) BA.site = "Desert" check("station: the hall's floor is not touched by that", not (keep[7] == nil and BA.keepClear("lock")))
