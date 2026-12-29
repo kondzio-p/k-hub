@@ -37,7 +37,7 @@ def main():
     L, G = whole(old)
     warns = list(G.warns.values()); assert not warns, warns[:3]
     W = G.HUB.Window
-    assert [t.title for t in W.order.values()] == ["Status", "Hall", "Machines", "Money", "More", "Settings"]
+    assert [t.title for t in W.order.values()] == ["Status", "Calls", "Hall", "Machines", "Money", "More", "Settings"]
     kept = json.loads(G.files["KHub/10776505075.json"]); assert kept["buildai.hotAt"] == 28 and "aim.fov" not in kept and kept["buildai.recentBuys"][0]["n"] == 2, kept
     get, on = G.HUB.Config.get, L.eval("function(t, at) all(HUB.Window.root, 'TextButton', t)[at or 1].Activated:fire() end")
     assert get("hub.key") == "K" and get("hub.fps") == 165 and G.caps[1] == 165 and get("buildai.buy") is True and get("hub.antiAfk") is True
@@ -58,7 +58,14 @@ def main():
       W.search.Text = "keep back" assert(#W.found == 2) W.found[1].Activated:fire() run(0.2) assert(W.current == "Hall" or W.current == "Money")
       services.UserInputService.InputBegan:fire({ UserInputType = Enum.UserInputType.Keyboard, KeyCode = Enum.KeyCode.K }) assert(W.open == false and W.mini.Visible and #W.miniText.Text > 8)
       W.mini.Activated:fire() assert(W.open == true)
-      run(700) assert(clicks == 1, "anti-afk " .. clicks)""")
+      run(700) assert(clicks == 1, "anti-afk " .. clicks)
+      -- the Calls tab: its switches are there, the list says why it is empty and then shows what was recorded, newest first
+      W.go("Calls") assert(W.showing("Calls")) control("Record calls") control("Also the game's own buttons") control("Show") control("Freeze the list") control("Copy the list") control("Clear")
+      local function lines() local o = {} for _, c in ipairs(all(W.tabs.Calls.top, "TextLabel")) do if c.p.Text ~= "" and c.p.Visible ~= false then o[#o + 1] = c.p.Text end end return o end
+      run(2.5) local text = table.concat(lines(), "\\n") assert(text:find("Recording is off", 1, true), text)
+      C.set("buildai.spy", true) run(2.5) text = table.concat(lines(), "\\n") assert(text:find("Nothing recorded yet", 1, true), text)
+      press("Show", "Refused") run(2.5) text = table.concat(lines(), "\\n") assert(text:find("for this filter", 1, true), text) press("Show", "All")
+      C.set("buildai.spy", false) W.go("Status")""")
     kept = json.loads(G.files["KHub/10776505075.json"]); assert kept["buildai.site"] == "both" and "buildai.fiber" not in kept
     assert G.files["BasedHub/config/default.json"] == old["BasedHub/config/default.json"]
     assert not list(G.warns.values()), list(G.warns.values())[:3]

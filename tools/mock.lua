@@ -298,7 +298,11 @@ do -- the recorder
   check("recorder: a call and its answer are a line", Y.log[1]:find('hub  Fine(7, {Id="x"})  =>  ok 7 "said"', 1, true) ~= nil and Y.log[2]:find('Other("abc")  =>  no', 1, true) ~= nil)
   check("recorder: the file", Y.flush() == true and files["KHub/calls.txt"]:find("Other", 1, true) ~= nil and Y.flush() == false)
   for i = 1, 400 do Y.add("hub", "N" .. i, { n = 0 }, nil) end check("recorder: the last 300 only", #Y.log == 300 and Y.log[300]:find("N400", 1, true) ~= nil and Y.log[1]:find("N101", 1, true) ~= nil)
-  check("recorder: this build's calls go through it", BA.call ~= plain or true)
+  Y.log = {} Y.add("hub", "A", { n = 0 }, "ok 1 nil") Y.add("game", "B", { n = 0 }, nil) Y.add("hub", "C", { n = 0 }, "no Busy nil") local rev = Y.rev
+  local all, hub, game, refused = Y.view("all", 10), Y.view("hub", 10), Y.view("game", 10), Y.view("no", 10)
+  check("recorder: the list, newest first", #all == 3 and all[1]:find(" hub  C(", 1, true) ~= nil and all[3]:find(" hub  A(", 1, true) ~= nil and #Y.view("all", 2) == 2)
+  check("recorder: by who and by refusal", #hub == 2 and #game == 1 and #refused == 1 and refused[1]:find("C(", 1, true) ~= nil)
+  Y.clear() check("recorder: cleared, and the file with it", #Y.log == 0 and Y.rev > rev and files["KHub/calls.txt"] == "")
   -- (the game's own calls: a hook that is not there, and one that is)
   local genv = getgenv and getgenv() or _G genv.KHubSpy = nil
   local kept = { hookmetamethod, getnamecallmethod, newcclosure, checkcaller, setnamecallmethod }

@@ -217,6 +217,42 @@ function BA.overview()
   return out
 end
 
+-- the Calls page: what the hub and (if asked) the game's own buttons send, newest first, like a spy; the same lines are in KHub/calls.txt
+local function callsPage(hub)
+  hub:page({ title = "Calls", build = function(page)
+    local Y = BA.extra and BA.extra.spy
+    if not Y then return end
+    local panel = page:section({ title = "Recorder", desc = "Writes what is sent to the game and what it answers. It only looks, and sends nothing anywhere.", full = true })
+    panel:toggle({ id = "buildai.spy", label = "Record calls", desc = "What the hub sends to the game, and the game's answer. The last 300.", default = false })
+    panel:toggle({ id = "buildai.spyGame", label = "Also the game's own buttons", desc = "Needs the switch above. Hooks the game's remote calls once, to write down what its own interface sends. Every call is passed on untouched.", default = false })
+    panel:segmented({ id = "buildai.spyShow", label = "Show", options = { { "all", "All" }, { "hub", "Hub" }, { "game", "Game" }, { "no", "Refused" } }, default = "all", width = 330 })
+    panel:toggle({ id = "buildai.spyFreeze", label = "Freeze the list", desc = "Stops the list below moving so it can be read. Recording goes on.", default = false })
+    panel:button({ label = "Copy the list", desc = "All recorded lines to the clipboard, if this executor can.", text = "Copy", run = function()
+      local ok = type(setclipboard) == "function" and #Y.log > 0 and pcall(setclipboard, table.concat(Y.log, "\n"))
+      Window.toast({ title = ok and "Copied" or "Nothing copied", text = ok and (#Y.log .. " lines") or (#Y.log == 0 and "Nothing is recorded yet." or "This executor cannot copy.") })
+    end })
+    panel:button({ label = "Clear", desc = "Empties the list and KHub/calls.txt.", text = "Clear", run = function() Y.clear() end })
+    local list = page:section({ title = "Calls", desc = "Newest first: time, who (hub or game), the intent with what it was asked, and => the answer. The same lines are in KHub/calls.txt.", full = true })
+    local rows = {}
+    for index = 1, 40 do rows[index] = list:note({ text = "" }) end
+    local seen
+    local function draw()
+      local show, on = Config.get("buildai.spyShow") or "all", Y.on()
+      if Config.get("buildai.spyFreeze") == true and seen then return end
+      local key = Y.rev .. show .. tostring(on)
+      if key == seen then return end
+      seen = key
+      local out = Y.view(show, #rows)
+      local empty = not on and "Recording is off. Switch on Record calls, then do something in the game." or "Nothing recorded yet" .. (show ~= "all" and " for this filter." or ".")
+      for index, row in ipairs(rows) do row.set(out[index] or (index == 1 and empty) or "") end
+    end
+    B.try("buildai.calls", draw)
+    Motion.every(function()
+      if Window.showing("Calls") then draw() end
+    end, 2, "buildai.calls")
+  end })
+end
+
 local function statusPage(hub)
   hub:page({ title = "Status", build = function(page)
     -- lines of words, the unused ones folded away

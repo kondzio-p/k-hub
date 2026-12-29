@@ -3,7 +3,7 @@
 --   * What the game's own interface sends (the player's mouse) needs a hook on the remotes' call method. It is installed once per game
 --     session, only passes the calls of the game's Net folder to the recorder, never touches a call and passes them all on with both
 --     switches off. The player's own chat and anything outside that folder are not looked at.
-X.spy = { log = {}, max = 300, dirty = false }
+X.spy = { log = {}, max = 300, dirty = false, rev = 0 }
 local Y = X.spy
 function Y.on() return Config.get("buildai.spy") == true end
 -- one value as short text
@@ -34,7 +34,26 @@ function Y.add(source, name, args, answer)
   local list = Y.log
   list[#list + 1] = string.sub(line, 1, 320)
   if #list > Y.max then table.remove(list, 1) end
-  Y.dirty = true
+  Y.dirty, Y.rev = true, Y.rev + 1
+end
+-- the newest lines first: show is "all", "hub", "game" or "no" (what the game refused)
+function Y.view(show, count)
+  local out = {}
+  for index = #Y.log, 1, -1 do
+    local line = Y.log[index]
+    if show == "hub" then if not string.find(line, " hub ", 1, true) then line = nil end
+    elseif show == "game" then if not string.find(line, " game ", 1, true) then line = nil end
+    elseif show == "no" then if not string.find(line, "=>  no ", 1, true) then line = nil end end
+    if line then
+      out[#out + 1] = line
+      if #out >= count then break end
+    end
+  end
+  return out
+end
+function Y.clear()
+  Y.log, Y.dirty, Y.rev = {}, true, Y.rev + 1
+  Y.flush(true)
 end
 -- BA.call, with what it was asked and what the game said
 function Y.wrap(plain)

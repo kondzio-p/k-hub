@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "b2b58508",
+  version = "c5b24e6a",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part b2b58508
+-- khub part c5b24e6a
 local B = ...
 ]====],
-  size = 580806,
+  size = 583991,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -1875,6 +1875,42 @@ function BA.overview()
   return out
 end
 
+-- the Calls page: what the hub and (if asked) the game's own buttons send, newest first, like a spy; the same lines are in KHub/calls.txt
+local function callsPage(hub)
+  hub:page({ title = "Calls", build = function(page)
+    local Y = BA.extra and BA.extra.spy
+    if not Y then return end
+    local panel = page:section({ title = "Recorder", desc = "Writes what is sent to the game and what it answers. It only looks, and sends nothing anywhere.", full = true })
+    panel:toggle({ id = "buildai.spy", label = "Record calls", desc = "What the hub sends to the game, and the game's answer. The last 300.", default = false })
+    panel:toggle({ id = "buildai.spyGame", label = "Also the game's own buttons", desc = "Needs the switch above. Hooks the game's remote calls once, to write down what its own interface sends. Every call is passed on untouched.", default = false })
+    panel:segmented({ id = "buildai.spyShow", label = "Show", options = { { "all", "All" }, { "hub", "Hub" }, { "game", "Game" }, { "no", "Refused" } }, default = "all", width = 330 })
+    panel:toggle({ id = "buildai.spyFreeze", label = "Freeze the list", desc = "Stops the list below moving so it can be read. Recording goes on.", default = false })
+    panel:button({ label = "Copy the list", desc = "All recorded lines to the clipboard, if this executor can.", text = "Copy", run = function()
+      local ok = type(setclipboard) == "function" and #Y.log > 0 and pcall(setclipboard, table.concat(Y.log, "\n"))
+      Window.toast({ title = ok and "Copied" or "Nothing copied", text = ok and (#Y.log .. " lines") or (#Y.log == 0 and "Nothing is recorded yet." or "This executor cannot copy.") })
+    end })
+    panel:button({ label = "Clear", desc = "Empties the list and KHub/calls.txt.", text = "Clear", run = function() Y.clear() end })
+    local list = page:section({ title = "Calls", desc = "Newest first: time, who (hub or game), the intent with what it was asked, and => the answer. The same lines are in KHub/calls.txt.", full = true })
+    local rows = {}
+    for index = 1, 40 do rows[index] = list:note({ text = "" }) end
+    local seen
+    local function draw()
+      local show, on = Config.get("buildai.spyShow") or "all", Y.on()
+      if Config.get("buildai.spyFreeze") == true and seen then return end
+      local key = Y.rev .. show .. tostring(on)
+      if key == seen then return end
+      seen = key
+      local out = Y.view(show, #rows)
+      local empty = not on and "Recording is off. Switch on Record calls, then do something in the game." or "Nothing recorded yet" .. (show ~= "all" and " for this filter." or ".")
+      for index, row in ipairs(rows) do row.set(out[index] or (index == 1 and empty) or "") end
+    end
+    B.try("buildai.calls", draw)
+    Motion.every(function()
+      if Window.showing("Calls") then draw() end
+    end, 2, "buildai.calls")
+  end })
+end
+
 local function statusPage(hub)
   hub:page({ title = "Status", build = function(page)
     -- lines of words, the unused ones folded away
@@ -1939,6 +1975,7 @@ local function farmPage(hub)
 ]====],
 [====[
     statusPage(hub)
+    callsPage(hub)
     farmPage(hub)
 ]====] },
     { [====[
@@ -1971,6 +2008,7 @@ local function farmPage(hub)
   icon = "cpu",
   layout = {
     { "Status", top = { "Right now" }, left = { "Technicians", "Waiting for", "Done" }, right = { "Up next", "What holds it back", "Your lab" } },
+    { "Calls", top = { "Recorder", "Calls" } },
     { "Hall", left = { "The desert" }, right = { "Racks and tools", "Connections", "Growing" } },
     { "Machines", left = { "Building", "Layout", "Training" }, right = { "Power and heat", "Your machines" } },
     { "Money", left = { "Buying" }, right = { "Selling", "Contracts", "Free stuff" } },
@@ -3984,7 +4022,7 @@ end
 --   * What the game's own interface sends (the player's mouse) needs a hook on the remotes' call method. It is installed once per game
 --     session, only passes the calls of the game's Net folder to the recorder, never touches a call and passes them all on with both
 --     switches off. The player's own chat and anything outside that folder are not looked at.
-X.spy = { log = {}, max = 300, dirty = false }
+X.spy = { log = {}, max = 300, dirty = false, rev = 0 }
 local Y = X.spy
 function Y.on() return Config.get("buildai.spy") == true end
 -- one value as short text
@@ -4015,7 +4053,26 @@ function Y.add(source, name, args, answer)
   local list = Y.log
   list[#list + 1] = string.sub(line, 1, 320)
   if #list > Y.max then table.remove(list, 1) end
-  Y.dirty = true
+  Y.dirty, Y.rev = true, Y.rev + 1
+end
+-- the newest lines first: show is "all", "hub", "game" or "no" (what the game refused)
+function Y.view(show, count)
+  local out = {}
+  for index = #Y.log, 1, -1 do
+    local line = Y.log[index]
+    if show == "hub" then if not string.find(line, " hub ", 1, true) then line = nil end
+    elseif show == "game" then if not string.find(line, " game ", 1, true) then line = nil end
+    elseif show == "no" then if not string.find(line, "=>  no ", 1, true) then line = nil end end
+    if line then
+      out[#out + 1] = line
+      if #out >= count then break end
+    end
+  end
+  return out
+end
+function Y.clear()
+  Y.log, Y.dirty, Y.rev = {}, true, Y.rev + 1
+  Y.flush(true)
 end
 -- BA.call, with what it was asked and what the game said
 function Y.wrap(plain)
@@ -4125,8 +4182,6 @@ local function want()
   Motion.every(function()
     if Config.get("buildai.autoReport") ~= false then BA.logNow() end
   end, 1 / 120, "buildai.autoReport")
-  desert:toggle({ id = "buildai.spy", label = "Record calls", desc = "Writes what the hub sends to the game and what the game answers to KHub/calls.txt, the last 300. It only looks. Sent nowhere.", default = false })
-  desert:toggle({ id = "buildai.spyGame", label = "Also the game's own calls", desc = "Needs the switch above. Hooks the game's remote calls once, to write down what its own buttons send. Passes every call on untouched.", default = false })
   Motion.every(function()
     local Y = BA.extra and BA.extra.spy
     if not Y or not Y.on() then return end

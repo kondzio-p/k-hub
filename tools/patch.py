@@ -525,6 +525,7 @@ sub("""local function farmPage(hub)
 """)
 sub("""    farmPage(hub)
 """, """    statusPage(hub)
+    callsPage(hub)
     farmPage(hub)
 """)
 sub("""      if ok and type(job) == "table" then job.hit = job.hit or BA.dueHit end
@@ -542,6 +543,7 @@ sub("""  icon = "cpu",
 """, """  icon = "cpu",
   layout = {
     { "Status", top = { "Right now" }, left = { "Technicians", "Waiting for", "Done" }, right = { "Up next", "What holds it back", "Your lab" } },
+    { "Calls", top = { "Recorder", "Calls" } },
     { "Hall", left = { "The desert" }, right = { "Racks and tools", "Connections", "Growing" } },
     { "Machines", left = { "Building", "Layout", "Training" }, right = { "Power and heat", "Your machines" } },
     { "Money", left = { "Buying" }, right = { "Selling", "Contracts", "Free stuff" } },
@@ -975,8 +977,6 @@ sub("""  desert:button({ id = "buildai.siteReport",""", """  desert:toggle({ id 
   Motion.every(function()
     if Config.get("buildai.autoReport") ~= false then BA.logNow() end
   end, 1 / 120, "buildai.autoReport")
-  desert:toggle({ id = "buildai.spy", label = "Record calls", desc = "Writes what the hub sends to the game and what the game answers to KHub/calls.txt, the last 300. It only looks. Sent nowhere.", default = false })
-  desert:toggle({ id = "buildai.spyGame", label = "Also the game's own calls", desc = "Needs the switch above. Hooks the game's remote calls once, to write down what its own buttons send. Passes every call on untouched.", default = false })
   Motion.every(function()
     local Y = BA.extra and BA.extra.spy
     if not Y or not Y.on() then return end
