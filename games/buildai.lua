@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "ecb1d30c",
+  version = "1fc9ef7f",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part ecb1d30c
+-- khub part 1fc9ef7f
 local B = ...
 ]====],
-  size = 575348,
+  size = 575716,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -2937,7 +2937,9 @@ function R.supply(s)
     end
   end
 end
--- one more engineer while there is something to build, and the income carries them
+-- one more engineer while there is something to build, and the income carries them, or the cash does for a thousand minutes (the income the
+-- game shows leaves out contracts and launches, and by it alone the team stayed at ten). The last two places are for quick ones: the board
+-- changes every few minutes, and an engineer hired stays
 function R.hire(s)
   if s.team.Count >= R.CREW or not free("hire") then return nil end
   local work = #s.v.Queue > 0
@@ -2947,8 +2949,9 @@ function R.hire(s)
   local staff, best, bestWorth = BA.bal("Staff"), nil, nil
   for _, one in ipairs(s.CR.Applicants(s.CR.Read(s.staff), nil, "Engineer")) do
     local wage = s.CR.Pay(one)
-    if not one.Taken and (one.Fee or 0) <= s.cash * 0.05 and wages + wage <= income * 0.2 and (one.Grade ~= "Junior" or s.team.Count < 3) then
-      local worth = staff.Traits[one.Trait].Speed / s.CR.Care(one)
+    local speed = tonumber(staff.Traits[one.Trait].Speed) or 1
+    if not one.Taken and (one.Fee or 0) <= s.cash * 0.05 and (wages + wage <= income * 0.2 or (wages + wage) * 1000 <= s.cash) and (s.team.Count < 10 or speed > 1) and (one.Grade ~= "Junior" or s.team.Count < 3) then
+      local worth = speed / s.CR.Care(one)
       if not best or worth > bestWorth then best, bestWorth = one, worth end
     end
   end

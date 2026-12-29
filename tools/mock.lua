@@ -505,6 +505,17 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
     BA.core, BA.bal, R.loose, R.computer, RK.CanMove = table.unpack(real, 1, 5) R.missing = 0
     LP.attrs.RocketFlightOpen, LP.attrs.Compute = nil, nil
   end
+  do -- the last two engineers
+    local bal, income, list, wait = BA.bal, LP.attrs.IncomePerMin, {}, R.wait R.wait = {} LP.attrs.IncomePerMin = 655e6
+    BA.bal = function(n) if n == "Staff" then return { Traits = { Plain = { Speed = 1 }, Quick = { Speed = 1.25 }, Careful = { Speed = 0.8 } } } end return bal(n) end
+    local s = { v = { Queue = { {} } }, sup = { Lots = {} }, cash = 1.7e12, team = { Count = 10, WagePerMin = 420e6 }, CR = { Read = function() end, Applicants = function() return list end, Pay = function() return 40e6 end, Care = function() return 1 end } }
+    local function who() R.wait = {} local one = R.hire(s) return one and one.args[2] end
+    list = { { Key = "p", Name = "P", Trait = "Plain", Grade = "Senior", Fee = 1e9 }, { Key = "c", Name = "C", Trait = "Careful", Grade = "Senior", Fee = 2e9 } }
+    check("engineers: the last places wait for a quick one", who() == nil) s.team.Count = 9 check("engineers: the cash carries them where the income does not", who() ~= nil) s.team.Count = 10
+    list[3] = { Key = "q", Name = "Q", Trait = "Quick", Grade = "Senior", Fee = 1.75e9 } check("engineers: a quick one is hired", who() == "q")
+    s.cash = 400e9 check("engineers: not when the cash would not last", who() == nil) s.cash = 1.7e12 s.team.Count = 12 check("engineers: twelve are enough", who() == nil)
+    BA.bal, LP.attrs.IncomePerMin, R.wait = bal, income, wait
+  end
   do -- the countdown to the next launch
     local keep, read, up, fl = { RK.Rate, RK.ItemLeft, RK.ItemRate, RK.Moving }, R.read, R.coreUp, R.flights
     local s = { RK = RK, now = 5000, team = {}, sup = { Lots = {} }, rules = { Sections = { { Id = "UpperStage", Work = 180, Inspect = 80 } }, Moves = { RollOut = { Seconds = 180 }, ToStand = { Seconds = 45 }, ToFloor = { Seconds = 45 } } },
