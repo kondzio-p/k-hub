@@ -454,6 +454,32 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
       SU.Needs, srules.SectionOrder, R.clients, v.Manifest, R.wait = real, {}, keep, {}, {}
       BA.site = "Street" check("rocket: not worked from the warehouse", step() == nil) BA.site = "Desert"
     end
+    do -- the station grows: every second flight takes its parts
+      local kept2 = { BA.core, BA.bal, BA.price, BA.coming, BA.orderRoom, BA.deliveryHold, R.nodePallets, R.clients, BA.row }
+      local now, rows, ready, seen = workspace.GetServerTimeNow(), { { Kind = "Solar", Count = 1 }, { Kind = "Nodes", Count = 4 } }, 0, 0
+      BA.core = function(n) if n == "Orbit" then return { Layout = function() return { Core = core } end, Plan = function() return { Rows = rows, Servers = 28 } end } end return kept2[1](n) end
+      BA.bal = function(n) if n == "Station" then return { Parts = { Solar = { Price = 8e9 } }, PartIds = {} } end return kept2[2](n) end
+      BA.price = function() return 4e9 end BA.coming = function() return {} end BA.orderRoom = function() return 5 end BA.deliveryHold = function() return false end
+      R.nodePallets = function() return ready, seen end R.clients = function() return {} end
+      for _, one in pairs(v.Sections) do one.At = "Floor" end v.Computers = { 1, 2, 3 } v.Manifest, v.Queue, R.wait, pallets = {}, {}, {}, {} cash = 2e12
+      DATA.Rocket.Station = { Bank = {}, Starter = 4 } DATA.Rocket.Flight.Letters = { Signed = {}, Offers = { { N = 31, Pallets = 3, At = now } } }
+      DATA.Rocket.Flight.Last = { N = 1 } check("parts: the even flight is the clients'", step() == "Sign 31") R.wait = {}
+      DATA.Rocket.Flight.Last = { N = 2 } conf["buildai.stationParts"] = false check("parts: not when switched off", step() == "Sign 31") conf["buildai.stationParts"] = nil R.wait = {}
+      DATA.Rocket.Flight.Letters.Signed = { { N = 30, Pallets = 2, Flown = 0, Lost = 0, Due = now + 9000 } } check("parts: an order due soon goes first", step() == "Sign 31") DATA.Rocket.Flight.Letters.Signed, R.wait = {}, {}
+      check("parts: the odd flight buys a wing", step() == "Buy Solar" and asked[#asked][1] == "CargoIntent" and asked[#asked][4] == 1)
+      local one = step() check("parts: then a first small pallet of servers", one == "Buy NodeGenZBuilt" and asked[#asked][1] == "ShopIntent" and asked[#asked][4] == 4)
+      pallets = { Solar = 1 } check("parts: loads the wing", step() == "CrewLoad Solar") pallets, v.Manifest = {}, { { K = "Solar" } }
+      seen, ready, R.wait = 1, 0, {} local count = #asked step() check("parts: no second pallet before the first is aboard", asked[#asked][2] ~= "Buy" )
+      ready = 1 check("parts: loads the servers", step() == "CrewLoad Nodes") ready, seen, v.Manifest[2] = 0, 0, { K = "Nodes", C = 4 }
+      R.wait["sign31"] = math.huge check("parts: then the full pallets", step() == "Buy NodeGenZBuilt" and asked[#asked][4] == 8)
+      seen, ready, R.wait = 1, 0, { sign31 = math.huge, partNodes = math.huge } R.sent = {} R.stall = nil step() clock = clock + 1300 step() check("parts: what does not get aboard is given up", R.nodesOff > clock)
+      cash = 2e12 R.nodesOff, R.sent = 0, { Solar = { up = 9, at = clock - 700 } } step() check("parts: bought and never seen, nothing more is bought", R.partsOff > clock) R.partsOff, R.sent = 0, {}
+      cash = 20e9 v.Manifest, seen, R.wait = {}, 0, { sign31 = math.huge } check("parts: at most a quarter of the cash", step() == nil) cash = 2e12
+      BA.row = function(id) return { OrbitOnly = id == "NodeGenZ" } end check("parts: the hall leaves space servers alone", BA.spaceBound({ id = "NodeGenZ" }) and BA.spaceBound({ id = "Box_Pallet", contains = "NodeGenZBuilt" }) and not BA.spaceBound({ id = "NodeGenB" }))
+      BA.site = "Orbit" check("parts: aboard they are worked", not BA.spaceBound({ id = "NodeGenZ" })) BA.site = "Desert"
+      conf["buildai.nodesFly"] = nil v.Manifest, R.wait, R.stall, R.partsNow, pallets = {}, {}, nil, nil, {} DATA.Rocket.Flight.Last, DATA.Rocket.Flight.Letters = nil, nil
+      BA.core, BA.bal, BA.price, BA.coming, BA.orderRoom, BA.deliveryHold, R.nodePallets, R.clients, BA.row = table.unpack(kept2, 1, 9)
+    end
     -- the flight computer: kept apart, bought, put together and carried over
     core = false v.Sections.Avionics.At = "Floor" v.Computers = {} BA.site = "Desert" R.missing = 3
     check("computer: its case is kept out of the farm", BA.flightNode({ id = "NodeN4" }) and not BA.flightNode({ id = "NodeN4", racked = true }) and not BA.flightNode({ id = "NodeGenB" }))
@@ -585,6 +611,16 @@ do -- the launch watched and the station visited
     plugged, lone.need, lone.uid = {}, "NoPower", "z2" runner.wire = function() return false, "nolead" end X.stationStep(V2).run() X.stationStep(V2).run()
     local none, unfinished = X.stationStep(V2) check("station: no lead, no hurry", none == nil and unfinished == true)
     runner.sinkOf, runner.inBoth, runner.wire = was[1], was[2], was[3]
+  end
+  do -- the pallets in the cargo lock
+    local was, opened = { BA.openBox, BA.flatten }, {} BA.openBox = function(b) opened[#opened + 1] = b.uid return true end BA.flatten = function(b) opened[#opened + 1] = "flat " .. b.uid return true end
+    local inside = { uid = "in", id = "NodeGenZ", server = true, liquid = true, state = "Loose", need = "", enclosed = {} }
+    local V3 = { ports = {}, racks = { { uid = "r3", bay = "A2", bolted = true, liquid = true, pduLive = true, railCount = 4, rails = {}, uplinked = true } }, used = { ["r3/CoolIn"] = {} }, machines = { inside }, boxes = { { uid = "pal", role = "Pallet", state = "Loose" } }, empties = {} }
+    local one = X.stationStep(V3) check("station: a pallet is opened", one ~= nil and one.name == "Open a pallet of servers") one.run() check("station: nothing out of a shut one", opened[1] == "pal" and X.stationStep(V3) == nil)
+    V3.boxes, inside.enclosed = {}, nil check("station: then its servers are racked", X.stationStep(V3).name == "Rack a server")
+    V3.machines, V3.empties = {}, { { uid = "pal", role = "Pallet", state = "Loose" } } X.stationStep(V3).run() check("station: the empty one is folded", opened[2] == "flat pal") BA.openBox, BA.flatten = was[1], was[2]
+    clock = clock + 700 X.station.lastAt, X.station.shape, X.station.lock, X.station.left = clock - 650, tostring(LP.attrs.OrbitShape), 0, false X.station.waitTill = 0 block = nil BA.site = "Desert" LP.attrs.SiteLive = "Desert"
+    check("station: no visit for an empty lock", want() == nil) LP.attrs.OrbitLock = 8 check("station: one for servers in it", want() ~= nil) X.station.lock = 8 check("station: but not twice for the same", want() == nil) LP.attrs.OrbitLock = nil
   end
   LP.attrs.SiteLive, LP.attrs.OrbitOpen, LP.attrs.OrbitShape = live, nil, nil
   BA.call, BA.core, BA.goNear, BA.scan, BA.holding, BA.unpacked, BA.forgetSite, R.place, R.coreUp, X.broadcast, X.capsule, DATA.Rocket, workspace.GetServerTimeNow, B.root, BA.site, K.cordRack, K.plumbRack, K.uplink, K.rackNode, BA.powerOn, BA.pivotOf, X.stationNote = table.unpack(kept, 1, 22)

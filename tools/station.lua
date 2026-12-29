@@ -7,7 +7,7 @@
 X.view = { seen = nil }
 X.station = { on = false, waitTill = 0, visits = 0 }
 local VIEW = { Count = 30, After = 125 }
-local ABOARD = { most = 900, idle = 25, first = 120, again = 600, rest = 7200 }
+local ABOARD = { most = 900, idle = 25, leads = 80, first = 120, again = 600, rest = 7200 }
 local function here() return workspace:GetServerTimeNow() end
 local function inOrbit() return B.LP:GetAttribute("SiteLive") == "Orbit" end
 local function rocketSave()
@@ -166,6 +166,22 @@ function X.stationStep(W)
     end
   end
   local open = false
+  -- the pallets of servers out of the cargo lock: opened, and folded away once they are empty (the next one needs the spot)
+  for _, box in ipairs(W.boxes or {}) do
+    if box.role == "Pallet" and box.state == "Loose" and not box.enclosed then
+      open = true
+      if not refused(box.uid .. "/box", 20) then return { name = "Open a pallet of servers", run = function()
+        K.refused[box.uid .. "/box"] = os.clock()
+        local ok, why = BA.openBox(box)
+        if ok then BA.note("Station: a pallet of servers is opened.") else V.refusal = "pallet: " .. tostring(why) end
+      end } end
+    end
+  end
+  for _, box in ipairs(W.empties or {}) do
+    if box.role == "Pallet" and not box.flat and box.state == "Loose" and not refused(box.uid .. "/flat", 120) then
+      return { name = "Fold an empty pallet", run = function() K.refused[box.uid .. "/flat"] = os.clock() BA.flatten(box) end }
+    end
+  end
   for _, rack in ipairs(W.racks) do
     if rack.bolted then
       if not rack.pduLive then
@@ -183,7 +199,7 @@ function X.stationStep(W)
     end
   end
   for _, machine in ipairs(W.machines) do
-    if isServer(machine) and not machine.racked and machine.state ~= "Held" then
+    if isServer(machine) and not machine.racked and machine.state ~= "Held" and not machine.enclosed and not (W.covered and W.covered[machine.uid]) then
       local best, rail, most
       for _, rack in ipairs(W.racks) do
         if rack.bolted and (rack.liquid == true) == (machine.liquid == true) then
@@ -235,6 +251,8 @@ function X.stationWanted()
   local shape = tostring(B.LP:GetAttribute("OrbitShape"))
   if V.lastAt == nil or V.shape ~= shape then return "something new aboard" end
   local since = os.clock() - V.lastAt
+  local lock = tonumber(B.LP:GetAttribute("OrbitLock")) or 0
+  if lock > 0 and lock ~= V.lock and since > ABOARD.again then return "servers in the cargo lock" end
   if V.left and (V.tries or 0) < 3 and since > ABOARD.again then return "unfinished work" end
   return since > ABOARD.rest and "a look" or nil
 end
@@ -268,11 +286,12 @@ function X.stationVisit(why)
         end
       end
       -- (the first servers come into the cargo lock about a minute after the station stands)
-      if os.clock() - idle > (first and ABOARD.first or ABOARD.idle) then break end
+      -- (its store of leads fills up once a minute)
+      if os.clock() - idle > (first and ABOARD.first or V.left and ABOARD.leads or ABOARD.idle) then break end
       task.wait(0.6)
     end
     V.tries = V.left and (V.tries or 0) + 1 or 0
-    V.shape = tostring(B.LP:GetAttribute("OrbitShape"))
+    V.shape, V.lock = tostring(B.LP:GetAttribute("OrbitShape")), tonumber(B.LP:GetAttribute("OrbitLock")) or 0
     pcall(X.stationNote)
     if BA.holding() then BA.putDown() end
   else V.refusal = problem end
@@ -304,6 +323,8 @@ function X.stationNote()
       if machine.running then running += 1 end
     end
   end
+  -- (kept with the settings: the rocket buys servers for the rails still free)
+  if W.lot then Config.set("buildai.stationServers", { rails = rails, all = rails + lying }) end
   V.count = string.format("%d racks, %d with power, %d servers on rails, %d running, %d lying about", #W.racks, live, rails, running, lying)
   V.things = {}
   for _, model in ipairs(W.lot and W.lot:FindFirstChild("Objects") and W.lot.Objects:GetChildren() or {}) do

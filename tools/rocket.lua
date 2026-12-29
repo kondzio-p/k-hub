@@ -345,6 +345,130 @@ function R.offer(offers, need, now)
   end
   return best
 end
+-- ---- the station grows: every second flight takes what the station needs next, by the game's own list (Shared.Core.Orbit.Plan)
+--   * CargoIntent("Buy", kind, count) sets station parts on the plot. Its servers are a shop item, eight to a pallet; the game counts the
+--     pallets it can load in the player's attribute RocketNodesLoose, and CargoIntent("CrewLoad", "Nodes", n) takes them.
+--   * The flights that take parts are the odd ones, so nothing has to be remembered. An order due within four hours goes first.
+--   * At most a quarter of the money (what is bought already counted in) goes into one flight: about one in six is lost with all aboard.
+R.KINDS, R.SHARE, R.SERVER = { "Truss", "Solar", "Radiator", "ServerModule", "Nodes" }, 0.25, "NodeGenZBuilt"
+R.sent, R.partsOff, R.nodesOff = {}, 0, 0
+function R.grows() return Config.get("buildai.stationParts") ~= false end
+-- the station's servers and their pallets are no business of the hall: neither opened, racked nor sold there
+function BA.spaceBound(entry)
+  if BA.site == "Orbit" then return false end
+  if entry.contains == R.SERVER then return true end
+  local row = BA.row(entry.contains or entry.id)
+  return row ~= nil and row.OrbitOnly == true
+end
+-- the pallets of servers on the plot: those the game would load, and those seen
+function R.nodePallets()
+  local seen, lot = 0, BA.desert.lot()
+  local objects = lot and lot:FindFirstChild("Objects")
+  for _, thing in ipairs(objects and objects:GetChildren() or {}) do
+    if thing:GetAttribute("PartId") == "Box_Pallet" and thing:GetAttribute("Contains") == R.SERVER and thing:GetAttribute("Flat") ~= true then seen += 1 end
+  end
+  local ready = tonumber(B.LP:GetAttribute("RocketNodesLoose")) or 0
+  return ready, math.max(ready, seen)
+end
+-- the servers already up there: as counted on the last visit, with those that came into the lock since
+function R.serversUp(station)
+  local last = Config.get("buildai.stationServers")
+  last = type(last) == "table" and last or {}
+  local rails, all = tonumber(last.rails) or 0, tonumber(last.all) or 0
+  return math.max(all, rails + (tonumber(B.LP:GetAttribute("OrbitLock")) or 0), tonumber(station.Starter) or 0)
+end
+-- what this flight is to take for the station: { want, have, ready, total, order } or nil when it is the clients' turn
+function R.parts(s, slots, loose, open)
+  if not s.coreUp or not R.grows() or os.clock() < R.partsOff then return nil end
+  local save, O = BA.data().Rocket, BA.core("Orbit")
+  local last = type(save.Flight) == "table" and type(save.Flight.Last) == "table" and tonumber(save.Flight.Last.N) or 0
+  if (last + 1) % 2 == 0 then return nil end
+  for _, letter in ipairs(open) do if letter.due - s.now < 14400 then return nil end end
+  local up = R.serversUp(save.Station)
+  local ok, plan = pcall(function() return O.Plan(save.Station.Bank, { Servers = up }, R.BAY) end)
+  if not ok or type(plan) ~= "table" or type(plan.Rows) ~= "table" then return nil end
+  -- what is here already: aboard, being loaded, on the plot, on its way
+  local out = { want = {}, have = {}, ready = {}, total = 0, order = {}, missing = 0, here = 0 }
+  local gone = {}
+  for _, slot in ipairs(slots) do gone[slot.K or 0] = (gone[slot.K or 0] or 0) + 1 end
+  for _, item in ipairs(s.v.Queue) do
+    for _, slot in ipairs(item.Kind == "Load" and item.Pallets or {}) do local kind = type(slot) == "table" and slot.K or 0 gone[kind] = (gone[kind] or 0) + 1 end
+  end
+  local ready, seen = R.nodePallets()
+  for _, kind in ipairs(R.KINDS) do
+    out.ready[kind] = kind == "Nodes" and ready or loose[kind] or 0
+    local have = (gone[kind] or 0) + (kind == "Nodes" and seen + math.ceil((BA.coming()[R.SERVER] or 0) / 8) or out.ready[kind])
+    local sent = R.sent[kind]
+    if sent then
+      if have >= sent.up then R.sent[kind] = nil
+      elseif os.clock() - sent.at < 600 then have = sent.up
+      else
+        -- (paid for and never seen: nothing more is bought for a while)
+        R.sent[kind], R.partsOff = nil, os.clock() + 7200
+        BA.note("Rocket: station parts were bought and did not come. Clients first for two hours.")
+        return nil
+      end
+    end
+    out.have[kind] = have
+  end
+  local parts, server = BA.bal("Station").Parts, BA.price(R.SERVER)
+  local rails = 0
+  for _, row in ipairs(plan.Rows) do if row.Kind == "Nodes" then rails = tonumber(plan.Servers) or 0 end end
+  local function price(kind) return kind == "Nodes" and server * 8 or tonumber(parts[kind] and parts[kind].Price) or math.huge end
+  local money = s.cash
+  for _, kind in ipairs(R.KINDS) do if out.have[kind] > 0 and price(kind) < math.huge then money += price(kind) * out.have[kind] end end
+  local left, bay = money * R.SHARE, R.BAY - (gone.Client or 0)
+  for _, row in ipairs(plan.Rows) do
+    local kind, cost = row.Kind, price(row.Kind)
+    local n = math.min(kind == "Nodes" and os.clock() < R.nodesOff and 0 or tonumber(row.Count) or 0, bay - out.total, math.floor(left / cost))
+    if n > 0 then
+      out.want[kind], left = n, left - n * cost
+      out.total += n
+      out.order[#out.order + 1] = kind
+      out.missing += math.max(0, n - (gone[kind] or 0))
+      out.here += math.max(0, out.have[kind] - (gone[kind] or 0))
+    end
+  end
+  if out.total == 0 then return nil end
+  -- (not seen live yet, and the game's code leaves it open: one pallet of servers is bought, the others once it went aboard)
+  if (gone.Nodes or 0) > 0 and Config.get("buildai.nodesFly") ~= true then Config.set("buildai.nodesFly", true) end
+  out.proven = Config.get("buildai.nodesFly") == true
+  -- (the odd pallet is ordered first, so no server is bought for a rail that is not there)
+  out.size = function(have) local over = rails - 8 * ((out.want.Nodes or 0) - 1) return have == 0 and over >= 1 and over < 8 and over or 8 end
+  out.price = function(kind, n) return kind == "Nodes" and server * n or price(kind) * n end
+  -- twenty minutes without a pallet moved: the clients' turn instead
+  local mark = table.concat({ last, out.missing, #slots, out.have.Nodes, #s.v.Queue }, "/")
+  if out.missing == 0 or not R.stall or R.stall.mark ~= mark then R.stall = { mark = mark, at = os.clock() }
+  elseif os.clock() - R.stall.at > 1200 and #s.v.Queue == 0 then
+    R.stall = nil
+    if (out.want.Nodes or 0) > (gone.Nodes or 0) then
+      R.nodesOff = os.clock() + 21600
+      BA.note("Rocket: the pallets of servers do not get aboard. The flight goes without them.")
+    else
+      R.partsOff = os.clock() + 7200
+      BA.note("Rocket: the station's parts do not get aboard. Clients first for two hours.")
+    end
+    return nil
+  end
+  return out
+end
+-- the next thing to buy for it, or nil
+function R.buyPart(s, P, room)
+  for _, kind in ipairs(P.order) do
+    local n = math.min(P.want[kind] - P.have[kind], room - P.here)
+    local nodes = kind == "Nodes"
+    if n > 0 and free("part" .. kind) and not R.sent[kind] and not (nodes and not P.proven and P.have.Nodes > 0) then
+      -- (servers one pallet at a time)
+      local count = nodes and P.size(P.have.Nodes) or n
+      local cost, up = P.price(kind, count), P.have[kind] + (nodes and 1 or n)
+      if cost <= s.cash and not (nodes and (BA.orderRoom() < 1 or BA.deliveryHold())) then
+        return step("part" .. kind, "Buy station parts", nodes and "ShopIntent" or "CargoIntent", { "Buy", nodes and R.SERVER or kind, count }, { pause = 20, cost = cost,
+          done = function() R.sent[kind] = { up = up, at = os.clock() } end,
+          note = string.format("Rocket: %d x %s bought for the station, %s.", count, nodes and "Z8 server" or kind, BA.cashText(cost)) })
+      end
+    end
+  end
+end
 -- the core of the station is in orbit
 function R.coreUp()
   local data, O = BA.data(), BA.core("Orbit")
@@ -482,16 +606,28 @@ function R.fly(s)
   local aboard, waiting = #M.Slots(v), 0
   for _, item in ipairs(v.Queue) do if item.Kind == "Load" then waiting += #(item.Pallets or {}) end end
   local loose, count = R.loose()
+  local slots = M.Slots(v)
   local onPad = v.Sections.EngineBay.At == "Pad"
   if not onPad and not moving then
     local room = 8 - aboard - waiting
-    for _, kind in ipairs({ "Truss", "Solar", "Radiator", "ServerModule" }) do
-      local n = math.min(loose[kind] or 0, room)
-      if n > 0 and #v.Queue < s.rules.Queue.Max and s.team.Count > 0 and free("load" .. kind) and M.CanAdd(v, kind, n) then
-        return step("load" .. kind, "Load " .. kind, "CargoIntent", { "CrewLoad", kind, n }, { pause = 20, note = string.format("Rocket: %d x %s goes aboard.", n, kind) })
+    local open, pallets, offers, signed = R.letters(state, s.now)
+    local P = R.parts(s, slots, loose, open)
+    R.partsNow = P ~= nil
+    local function load(kinds, ready)
+      for _, kind in ipairs(kinds) do
+        local n = math.min(ready[kind] or 0, room)
+        if n > 0 and #v.Queue < s.rules.Queue.Max and s.team.Count > 0 and free("load" .. kind) and M.CanAdd(v, kind, n, nil, { Orbit = true }) then
+          return step("load" .. kind, "Load " .. kind, "CargoIntent", { "CrewLoad", kind, n }, { pause = 20, note = string.format("Rocket: %d x %s goes aboard.", n, kind == "Nodes" and "pallet of Z8 servers" or kind) })
+        end
       end
     end
-    local open, pallets, offers, signed = R.letters(state, s.now)
+    if not s.coreUp or P then
+      local one = load(R.KINDS, P and P.ready or loose) or P and R.buyPart(s, P, room)
+      if one then return one end
+    end
+    -- (the places the station's parts leave are the clients')
+    local places = R.BAY - (P and P.total or 0)
+    if P then room = math.max(0, room - P.missing) end
     local lying, idle = R.clients(), 0
     if s.coreUp then
       for _, letter in ipairs(open) do
@@ -501,8 +637,8 @@ function R.fly(s)
         end
         idle += n
       end
-      if room > 0 and pallets < R.BAY and signed < 3 then
-        local offer = R.offer(offers, R.BAY - pallets, s.now)
+      if room > 0 and pallets < places and signed < 3 then
+        local offer = R.offer(offers, places - pallets, s.now)
         if offer then
           return step("sign" .. tostring(offer.N), "Sign a launch order", "CargoIntent", { "Sign", offer.N }, { pause = 30, note = string.format("Rocket: signed an order for %d pallets.", offer.Pallets) })
         end
@@ -510,7 +646,7 @@ function R.fly(s)
     end
     -- (not full: another offer is waited for a quarter of an hour at most)
     local full = aboard >= R.BAY
-    if s.coreUp and not full and aboard >= 4 and waiting == 0 and idle == 0 then
+    if s.coreUp and not full and aboard >= 4 and waiting == 0 and idle == 0 and not (P and P.missing > 0) then
       R.partSince = R.partSince or os.clock()
       full = signed >= 3 or os.clock() - R.partSince > 900
     else R.partSince = nil end
@@ -535,7 +671,7 @@ function R.fly(s)
     end
   end
 end
--- (once the core is in orbit the rockets carry clients' pallets; with that switched off nothing more is spent)
+-- (once the core is in orbit the rockets carry clients' pallets and station parts; with that switched off nothing more is spent)
 function R.next(s)
   s.coreUp = R.coreUp()
   local rest = s.coreUp and not R.flights()
@@ -619,7 +755,7 @@ function X.rocketWaits()
     local looks = 0
     for _, one in pairs(s.v.Sections) do looks += math.max(0, R.looks() - one.Insp) end
     if looks > 0 then need[#need + 1] = string.format("%d inspection%s", looks, looks == 1 and "" or "s") end
-    if up and s.v.Sections.EngineBay.At ~= "Pad" and #(s.v.Manifest or {}) < R.BAY then need[#need + 1] = string.format("pallets (%d of %d aboard)", #(s.v.Manifest or {}), R.BAY) end
+    if up and s.v.Sections.EngineBay.At ~= "Pad" and #(s.v.Manifest or {}) < R.BAY then need[#need + 1] = string.format("pallets (%d of %d aboard%s)", #(s.v.Manifest or {}), R.BAY, R.partsNow and ", the station's turn" or "") end
     if #s.v.Issues > 0 then need[#need + 1] = "fixes" end
     if s.RK.Moving(s.v, s.now) then need[#need + 1] = "the move" end
     if #need > 0 then list[#list + 1] = "Rocket: the launch waits for " .. table.concat(need, ", ") end

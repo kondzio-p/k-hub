@@ -940,6 +940,7 @@ sub("""  free:toggle({ id = "buildai.crate", label = "Daily crate",""", """  fre
   free:toggle({ id = "buildai.workshop", label = "Santa's Workshop", desc = "Short visits while the hall has nothing to do. Paid in Cheer alone.", default = true })
   free:toggle({ id = "buildai.rocket", label = "Rocket", desc = "Picks suppliers, orders materials, hires engineers, builds, tests and launches the station core. Costs about $450B.", default = true })
   free:toggle({ id = "buildai.flights", label = "Client flights", desc = "Rocket after rocket once the station is up: signs launch orders, loads their pallets and flies. About $75B a flight.", default = true })
+  free:toggle({ id = "buildai.stationParts", label = "Grow the station", desc = "Every second flight takes wings, radiators, modules and Z8 servers. At most a quarter of your cash a flight.", default = true })
   free:toggle({ id = "buildai.launchSoon", label = "Launch soon", desc = "Skips the extra inspections and engine tests for the next launch, about 5 in 100 less likely to arrive. Turns itself off.", default = false })
   free:toggle({ id = "buildai.watchLaunch", label = "Watch the launch", desc = "Takes you to the launch console and opens the game's broadcast, about two and a half minutes.", default = true })
   free:toggle({ id = "buildai.station", label = "Station", desc = "Rides up once the core stands: opens the wings, wires the racks, racks the servers, rides down.", default = true })
@@ -1083,7 +1084,8 @@ sub('''      local job = pick()
 ''')
 # the flight computers: their cases stay out of the farm's machines, their parts out of the sale
 sub("""        W.machines[#W.machines + 1] = entry
-""", """        if BA.flightNode and BA.flightNode(entry) then W.flight = W.flight or {} W.flight[#W.flight + 1] = entry else W.machines[#W.machines + 1] = entry end
+""", """        if BA.spaceBound and BA.spaceBound(entry) then W.space = W.space or {} W.space[#W.space + 1] = entry
+        elseif BA.flightNode and BA.flightNode(entry) then W.flight = W.flight or {} W.flight[#W.flight + 1] = entry else W.machines[#W.machines + 1] = entry end
 """)
 sub("""  local wanted = G.reserved(W)
 """, """  local wanted = G.reserved(W)
@@ -1095,6 +1097,11 @@ sub("""function G.wanted(W)
 """, """function G.wanted(W)
   local stock = G.stock(W)
   local out = BA.flightParts and BA.flightParts() or {}
+""")
+# the station's pallets of servers wait for the rocket: the hall leaves them shut
+sub("""        if entry.flat then W.empties[#W.empties + 1] = entry
+""", """        if entry.flat then W.empties[#W.empties + 1] = entry
+        elseif BA.spaceBound and BA.spaceBound(entry) then W.space = W.space or {} W.space[#W.space + 1] = entry
 """)
 # the build menu sends the word first (Screen.Apps.Sites.Ask): with nil before it the server answers BadRequest, 15 times on 2026-12-28
 sub("""BA.call("BuildIntent", nil, "Crew", crew)""", """BA.call("BuildIntent", "Crew", crew)""")
