@@ -723,6 +723,25 @@ do -- the launch watched and the station visited
     local one = X.stationStep(V3) check("station: a pallet is opened", one ~= nil and one.name == "Open a pallet of servers") one.run() check("station: nothing out of a shut one", opened[1] == "pal" and X.stationStep(V3) == nil)
     V3.boxes, inside.enclosed = {}, nil check("station: then its servers are racked", X.stationStep(V3).name == "Rack a server")
     V3.machines, V3.empties = {}, { { uid = "pal", role = "Pallet", state = "Loose" } } X.stationStep(V3).run() check("station: the empty one is folded", opened[2] == "flat pal") BA.openBox, BA.flatten = was[1], was[2]
+    do -- the boards of an emptied pallet: out of the lock, so the next pallet comes in
+      local keep = { X.zones, X.inLock, BA.take, BA.putDown, BA.reach, BA.pivotOf, BA.keepClear, BA.site }
+      local did, where, room = {}, "lock", function(zone, x) return { zone = zone, part = { Position = Vector3.new(x, 5, 0), Size = Vector3.new(10, 10, 10) } } end
+      local boards = { uid = "brd", role = "Pallet", flat = true, state = "Loose", model = { Parent = {} } }
+      local V4 = { racks = {}, used = {}, machines = {}, boxes = {}, empties = { boards } }
+      X.zones = function() return { room("CargoLock", 0), room("Can", 90), room("Hub", 50) } end X.inLock = function(at) return at == "lock" end
+      BA.pivotOf = function(m) return m == "bin" and "bin" or where end BA.take = function(b) did[#did + 1] = "take " .. b.uid return true end
+      BA.putDown = function(at) did[#did + 1] = "down " .. (at and at.X or "here") where = "hub" return true end
+      BA.reach = function(_, _, what) did[#did + 1] = what return false, "BinTooBig" end
+      local one = X.stationStep(V4) check("station: boards in the lock are cleared", one ~= nil and one.name == "Clear the cargo lock") one.run()
+      check("station: into the hub first", table.concat(did, ",") == "take brd,down 50" and where == "hub")
+      clock = clock + 200 check("station: boards elsewhere are left", X.stationStep(V4) == nil)
+      where, did, V4.bin = "lock", {}, "bin" X.stationStep(V4).run() check("station: a bin that refuses, then the floor", table.concat(did, ",") == "take brd,Recycle,down 50" and X.station.noBin == true)
+      clock, where, did, X.station.noBin = clock + 200, "lock", {}, nil BA.reach = function() did[#did + 1] = "binned" return true end X.stationStep(V4).run() check("station: a bin that takes them", table.concat(did, ",") == "take brd,binned")
+      clock, where, did, V4.bin = clock + 200, "lock", {}, nil BA.putDown = function() did[#did + 1] = "no" return false end X.stationStep(V4).run() check("station: no room is said, and not tried on end", X.station.refusal:find("no room", 1, true) ~= nil and X.stationStep(V4) == nil)
+      BA.site = "Orbit" check("station: nothing is set down in the lock", BA.keepClear("lock") == true) BA.site = "Desert" check("station: the hall's floor is not touched by that", not (keep[7] == nil and BA.keepClear("lock")))
+      LP.attrs.OrbitLock = 16 where = "hub" local none, unfinished = X.stationStep(V4) check("station: servers outside the lock are unfinished work", none == nil and unfinished == true) LP.attrs.OrbitLock = nil
+      X.zones, X.inLock, BA.take, BA.putDown, BA.reach, BA.pivotOf, BA.keepClear, BA.site = table.unpack(keep, 1, 8) X.lockKept, X.station.noBin = nil, nil
+    end
     clock = clock + 700 X.station.lastAt, X.station.shape, X.station.lock, X.station.left = clock - 650, tostring(LP.attrs.OrbitShape), 0, false X.station.waitTill = 0 block = nil BA.site = "Desert" LP.attrs.SiteLive = "Desert"
     check("station: no visit for an empty lock", want() == nil) LP.attrs.OrbitLock = 8 check("station: one for servers in it", want() ~= nil) X.station.lock = 8 check("station: but not twice for the same", want() == nil) LP.attrs.OrbitLock = nil
   end

@@ -142,6 +142,68 @@ local function refused(key, seconds)
   return at ~= nil and os.clock() - at < seconds
 end
 local function isServer(machine) return machine.server or string.find(tostring(machine.id), "GenZ", 1, true) ~= nil end
+-- ---- the cargo lock kept clear. A pallet comes in only on a free spot of its floor (StationOps.Lock; "The cargo lock is full. Clear a spot").
+-- The boards of an emptied pallet stay lying on that spot: seen on 2026-12-29, seven of them, with 16 servers waiting outside for good. The store
+-- does not buy boards, so they go into a bin where there is one, and else onto the floor of another room.
+-- the station's rooms, as the game marks them: { part, zone }
+function X.zones()
+  local out = {}
+  local ok, list = pcall(function() return game:GetService("CollectionService"):GetTagged("OrbitZone") end)
+  for _, part in ipairs(ok and list or {}) do
+    local zone = part:GetAttribute("Zone")
+    if type(zone) == "string" and part:IsDescendantOf(workspace) then out[#out + 1] = { part = part, zone = zone } end
+  end
+  return out
+end
+function X.inLock(at, zones)
+  for _, one in ipairs(zones or X.zones()) do
+    if one.zone == "CargoLock" then
+      local p, half = one.part.CFrame:PointToObjectSpace(at), one.part.Size * 0.5
+      -- (a little more than the room itself: boards half across its door still stand in the way)
+      if math.abs(p.X) <= half.X + 1 and math.abs(p.Y) <= half.Y + 2 and math.abs(p.Z) <= half.Z + 1 then return true end
+    end
+  end
+  return false
+end
+-- nothing is set down in the lock, whatever it is
+local function keepLockClear()
+  if X.lockKept then return end
+  X.lockKept = true
+  local before = BA.keepClear
+  BA.keepClear = function(spot, ...)
+    if BA.site == "Orbit" and X.inLock(spot) then return true end
+    return before and before(spot, ...)
+  end
+end
+function X.clearBoards(W, box)
+  local V, zones = X.station, X.zones()
+  keepLockClear()
+  if not BA.take(box) then V.refusal = "pallet boards: not picked up" return false end
+  if W.bin and not V.noBin then
+    local ok, why = BA.reach(BA.pivotOf(W.bin), "PartIntent", "Recycle")
+    if ok then BA.note("Station: pallet boards into the bin.") return true end
+    V.noBin = true
+    V.refusal = "pallet boards, bin: " .. tostring(why)
+  end
+  for _, room in ipairs({ "Hub", "Spine", "Can" }) do
+    for _, one in ipairs(zones) do
+      if one.zone == room then
+        local middle = one.part.Position
+        local near = Vector3.new(middle.X, middle.Y - one.part.Size.Y / 2 + 3, middle.Z)
+        BA.goNear(near, 2, true)
+        if BA.putDown(near) then
+          local at = box.model.Parent and BA.pivotOf(box.model)
+          if not at or not X.inLock(at, zones) then BA.note("Station: pallet boards out of the cargo lock.") return true end
+          V.refusal = "pallet boards: still in the lock"
+          return false
+        end
+      end
+    end
+  end
+  BA.putDown()
+  V.refusal = "pallet boards: no room for them"
+  return false
+end
 -- the next thing to do aboard: its name and how, or nil. Second value: something is still unfinished.
 function X.stationStep(W)
   local K, V = BA.racks, X.station
@@ -182,6 +244,18 @@ function X.stationStep(W)
       return { name = "Fold an empty pallet", run = function() K.refused[box.uid .. "/flat"] = os.clock() BA.flatten(box) end }
     end
   end
+  local zones
+  for _, box in ipairs(W.empties or {}) do
+    if box.role == "Pallet" and box.flat and box.state == "Loose" and box.model and not refused(box.uid .. "/clear", 120) then
+      zones = zones or X.zones()
+      local at = BA.pivotOf(box.model)
+      if at and X.inLock(at, zones) then
+        return { name = "Clear the cargo lock", run = function() K.refused[box.uid .. "/clear"] = os.clock() X.clearBoards(W, box) end }
+      end
+    end
+  end
+  -- (pallets still outside: they come in one by one once there is room)
+  if (tonumber(B.LP:GetAttribute("OrbitLock")) or 0) > 0 then open = true end
   for _, rack in ipairs(W.racks) do
     if rack.bolted then
       if not rack.pduLive then
@@ -326,7 +400,17 @@ function X.stationNote()
   -- (kept with the settings: the rocket buys servers for the rails still free)
   if W.lot then Config.set("buildai.stationServers", { rails = rails, all = rails + lying }) end
   V.count = string.format("%d racks, %d with power, %d servers on rails, %d running, %d lying about", #W.racks, live, rails, running, lying)
-  V.things = {}
+  local zones, boards, inside = X.zones(), 0, 0
+  for _, box in ipairs(W.empties or {}) do
+    if box.role == "Pallet" and box.flat and box.model then
+      boards += 1
+      local at = BA.pivotOf(box.model)
+      if at and X.inLock(at, zones) then inside += 1 end
+    end
+  end
+  local waiting = tonumber(B.LP:GetAttribute("OrbitLock")) or 0
+  if waiting > 0 then V.count = V.count .. string.format(", %d waiting outside the cargo lock", waiting) end
+  V.things = { string.format("boards %d, in the lock %d, rooms %d, bin %s", boards, inside, #zones, tostring(W.bin ~= nil)) }
   for _, model in ipairs(W.lot and W.lot:FindFirstChild("Objects") and W.lot.Objects:GetChildren() or {}) do
     if #V.things < 40 then V.things[#V.things + 1] = table.concat({ tostring(model:GetAttribute("Kind")), tostring(model:GetAttribute("PartId")), tostring(model:GetAttribute("State")), tostring(model:GetAttribute("Contains")) }, " ") end
   end
