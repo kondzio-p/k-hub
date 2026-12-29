@@ -264,6 +264,7 @@ local function statusPage(hub)
   hub:live(function()
     if not BA.started then return "Starting" end
     -- (the countdown to the next rocket stays in sight, with the window closed too)
+    local X = BA.extra
     local launch = X and X.launchClock and X.launchClock(true)
     launch = launch and "  ·  " .. launch or ""
     if BA.paused() then return "Paused while you play" .. launch end

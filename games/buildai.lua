@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "2cce4557",
+  version = "ecb1d30c",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part 2cce4557
+-- khub part ecb1d30c
 local B = ...
 ]====],
-  size = 575325,
+  size = 575348,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -1922,6 +1922,7 @@ local function statusPage(hub)
   hub:live(function()
     if not BA.started then return "Starting" end
     -- (the countdown to the next rocket stays in sight, with the window closed too)
+    local X = BA.extra
     local launch = X and X.launchClock and X.launchClock(true)
     launch = launch and "  ·  " .. launch or ""
     if BA.paused() then return "Paused while you play" .. launch end

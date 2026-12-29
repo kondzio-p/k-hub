@@ -60,7 +60,7 @@ B.Config.define("buildai.toasts", false)
 local f, e = load("local B = ...\n" .. SECT, "=sect") assert(f, e) f(B)
 local BA = B.BuildAI
 local page = setmetatable({}, { __index = function(_, k) return function() return page end end })
-GAME.tabs({ page = function() end, live = function() end })
+GAME.tabs({ page = function() end, live = function(_, fn) LIVE = fn end })
 
 local DATA = { Premises = { Tier = "BigWarehouse" }, Economy = { Cash = 1e12, Orders = {} }, Training = { Gen = 7 }, HandBuilt = {}, Sites = { Desert = { Owned = 1, Plans = { Done = 1 }, Build = { Phase = 2 } } } }
 BA.data = function() return DATA end
@@ -520,6 +520,9 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
     clock = clock + 3 check("countdown: runs by the second", X.launchEta() == 627 and X.launchClock(true) == "launch 10:27") clock = clock + 3
     s.v.Sections.UpperStage, s.sup.Lots = nil, { { Section = "UpperStage", State = "Coming", Due = 5000 + 1200 } }
     check("countdown: waits for the lot, then builds, looks and burns", eta() == 1500 + 1080 + 960 + 2 * 45 + 90 + 210)
+    do local was = { BA.started, BA.paused, BA.job } BA.started, BA.paused, BA.job = true, function() return false end, "Visit the station" eta()
+      check("countdown: on the line that stays when the window is closed", LIVE() == "Visit the station  ·  launch 1:05:30")
+      BA.job = nil check("countdown: there between two jobs too", LIVE():find("launch 1:05:30", 1, true) ~= nil) BA.started, BA.paused, BA.job = table.unpack(was, 1, 3) end
     s.v.Flight = {} left, why = eta() check("countdown: in flight", left == nil and why == "in flight") s.v.Flight = nil
     R.flights = function() return false end check("countdown: none without flights", eta() == nil)
     RK.Rate, RK.ItemLeft, RK.ItemRate, RK.Moving = table.unpack(keep, 1, 4) R.read, R.coreUp, R.flights, R.eta = read, up, fl, nil
