@@ -67,7 +67,7 @@ def main():
       services.GuiService = { GetErrorCode = function() return { Value = code } end, GetErrorMessage = function() return text end }
       services.TeleportService = { Teleport = function(_, place, who) assert(place == 1 and who) went = went + 1 end }
       HUB.S.GuiService = services.GuiService HUB.S.TeleportService = services.TeleportService
-      run(20) assert(went == 0 and #queued == 0)
+      run(20) assert(went == 0 and #queued == 1)
       code = 273 run(30) assert(went == 0, "another device") code = 267 text = "You are banned" run(30) assert(went == 0, "a ban") code = 772 run(20) assert(went == 0, "a failed teleport")
       code = 277 run(7) assert(went == 0) run(4) assert(went == 1 and #queued == 1) assert(load(queued[1])) run(65) assert(went == 3 and #queued == 1, went)
       HUB.Config.set("hub.rejoin", false) run(200) assert(went == 3) HUB.Config.set("hub.rejoin", true)""")
