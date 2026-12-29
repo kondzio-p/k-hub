@@ -8,9 +8,10 @@
 --   * A supplier is judged by what the player is shown alone: price, papers, sample and answers, against the odds the game's own tables give.
 X.rk = { wait = {}, marks = {}, spent = 0 }
 local R = X.rk
--- (four looks cost engineers' time alone and lift a flight from about 75 to over 80 in 100; the whole rocket's static fire can lose all of it
--- and gains less than that, so it is left out)
-R.LOOKS, R.BURNS = 4, { EngineFire = 4, UpperFire = 2 }
+-- (two looks: two more took nearly half of the engineers' time and lifted the cargo's chance from about 91 to 94 in 100 only, less than the
+-- flights they cost; the whole rocket's static fire can lose all of it and gains less than that, so it is left out)
+R.CREW = 12
+R.LOOKS, R.BURNS = 2, { EngineFire = 4, UpperFire = 2 }
 -- "Launch soon": the player will not wait for the checks beyond the usual two. Known flaws are still fixed and the cargo still loaded first.
 function R.soon() return Config.get("buildai.launchSoon") == true end
 function R.looks() return R.soon() and math.min(2, R.LOOKS) or R.LOOKS end
@@ -175,7 +176,7 @@ function R.supply(s)
 end
 -- one more engineer while there is something to build, and the income carries them
 function R.hire(s)
-  if s.team.Count >= 10 or not free("hire") then return nil end
+  if s.team.Count >= R.CREW or not free("hire") then return nil end
   local work = #s.v.Queue > 0
   for _, lot in ipairs(s.sup.Lots) do work = work or lot.State == "Stock" or lot.State == "Checking" end
   if not work then return nil end
@@ -345,10 +346,11 @@ function R.offer(offers, need, now)
   end
   return best
 end
--- ---- the station grows: every second flight takes what the station needs next, by the game's own list (Shared.Core.Orbit.Plan)
+-- ---- the station grows: the flights take what the station needs next until it is full, by the game's own list (Shared.Core.Orbit.Plan)
 --   * CargoIntent("Buy", kind, count) sets station parts on the plot. Its servers are a shop item, eight to a pallet; the game counts the
 --     pallets it can load in the player's attribute RocketNodesLoose, and CargoIntent("CrewLoad", "Nodes", n) takes them.
---   * The flights that take parts are the odd ones, so nothing has to be remembered. An order due within four hours goes first.
+--   * A can full of servers earns more in a day than the clients pay for its thirteen places, so the station comes first and the clients after
+--     it. With "Station first" off only the odd flights take parts, so nothing has to be remembered. An order due within four hours goes first.
 --   * At most a quarter of the money (what is bought already counted in) goes into one flight: about one in six is lost with all aboard.
 R.KINDS, R.SHARE, R.SERVER = { "Truss", "Solar", "Radiator", "ServerModule", "Nodes" }, 0.25, "NodeGenZBuilt"
 R.sent, R.partsOff, R.nodesOff = {}, 0, 0
@@ -393,7 +395,7 @@ function R.parts(s, slots, loose, open)
   if not s.coreUp or not R.grows() or os.clock() < R.partsOff then return nil end
   local save, O = BA.data().Rocket, BA.core("Orbit")
   local last = type(save.Flight) == "table" and type(save.Flight.Last) == "table" and tonumber(save.Flight.Last.N) or 0
-  if (last + 1) % 2 == 0 then return nil end
+  if Config.get("buildai.stationFirst") == false and (last + 1) % 2 == 0 then return nil end
   for _, letter in ipairs(open) do if letter.due - s.now < 14400 then return nil end end
   local up = R.serversUp(save.Station)
   local ok, plan = pcall(function() return O.Plan(save.Station.Bank, { Servers = up }, R.BAY) end)
@@ -592,13 +594,11 @@ function R.fly(s)
   local built = 0
   for _, one in pairs(v.Sections) do if one.Done > 0 then built += 1 end end
   if built < 6 then return nil end
-  -- (launching soon: inspections past the usual two come off the engineers' list, so the loading is next)
-  if R.soon() then
-    for _, item in ipairs(v.Queue) do
-      local one = item.Kind == "Inspect" and v.Sections[item.Section]
-      if one and one.Insp >= R.looks() and free("cancel" .. tostring(item.Id)) then
-        return step("cancel" .. tostring(item.Id), "Skip an extra inspection", "RocketIntent", { "Cancel", item.Id }, { pause = 30 })
-      end
+  -- (inspections past the usual two come off the engineers' list, so the loading is next)
+  for _, item in ipairs(v.Queue) do
+    local one = item.Kind == "Inspect" and v.Sections[item.Section]
+    if one and one.Insp >= R.looks() and free("cancel" .. tostring(item.Id)) then
+      return step("cancel" .. tostring(item.Id), "Skip an extra inspection", "RocketIntent", { "Cancel", item.Id }, { pause = 30 })
     end
   end
   -- the landing pad: without one the lower half of the rocket is lost

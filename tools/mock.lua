@@ -365,7 +365,7 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
     CanMove = function() return true end, CanFire = function() return true end }
   local SU = { Read = function() return sup end, Left = function(b) return b.Said.Sample and 0 or 1 end, CanRequest = function() return true end, Ready = function() return sup.Lots[1] ~= nil and sup.Lots[1].State == "Stock" end,
     Needs = function() return not sup.Signed.Carbon and {} or sup.Lots[1] and {} or { { Material = "Carbon", Why = "NoLot", Price = 800 } } end }
-  local CR = { Team = function() return { Count = 10, WagePerMin = 0 } end }
+  local CR = { Team = function() return { Count = 12, WagePerMin = 0 } end }
   BA.core = function(n) return ({ Rocket = RK, Suppliers = SU, Crew = CR, Range = { Has = function() return true end } })[n] or kept[2](n) end
   BA.bal = function(n) return ({ Rocket = rules, Suppliers = srules })[n] or kept[3](n) end
   BA.cash = function() return cash end BA.holding = function() return false end R.place = function() return Vector3.new() end BA.goNear = function() return true end
@@ -454,7 +454,7 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
       SU.Needs, srules.SectionOrder, R.clients, v.Manifest, R.wait = real, {}, keep, {}, {}
       BA.site = "Street" check("rocket: not worked from the warehouse", step() == nil) BA.site = "Desert"
     end
-    do -- the station grows: every second flight takes its parts
+    do -- the station grows: the flights take its parts
       local kept2 = { BA.core, BA.bal, BA.price, BA.coming, BA.orderRoom, BA.deliveryHold, R.nodePallets, R.clients, BA.row }
       local now, rows, ready, seen = workspace.GetServerTimeNow(), { { Kind = "Solar", Count = 1 }, { Kind = "Nodes", Count = 4 } }, 0, 0
       BA.core = function(n) if n == "Orbit" then return { Layout = function() return { Core = core } end, Plan = function() return { Rows = rows, Servers = 28 } end } end
@@ -464,7 +464,9 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
       R.nodePallets = function() return ready, seen end R.clients = function() return {} end
       for _, one in pairs(v.Sections) do one.At = "Floor" end v.Computers = { 1, 2, 3 } v.Manifest, v.Queue, R.wait, pallets = {}, {}, {}, {} cash = 2e12
       DATA.Rocket.Station = { Bank = {}, Starter = 4 } DATA.Rocket.Flight.Letters = { Signed = {}, Offers = { { N = 31, Pallets = 3, At = now } } }
-      DATA.Rocket.Flight.Last = { N = 1 } check("parts: the even flight is the clients'", step() == "Sign 31") R.wait = {}
+      DATA.Rocket.Flight.Last = { N = 1 } conf["buildai.stationFirst"] = false check("parts: in turns, the even flight is the clients'", step() == "Sign 31") conf["buildai.stationFirst"] = nil R.wait = {}
+      check("parts: the station first, the even flight is its too", step() == "Buy Solar") R.wait, R.sent = {}, {}
+      do local all = rows rows = {} check("parts: a full station leaves the flights to the clients", step() == "Sign 31") rows, R.wait = all, {} end
       DATA.Rocket.Flight.Last = { N = 2 } conf["buildai.stationParts"] = false check("parts: not when switched off", step() == "Sign 31") conf["buildai.stationParts"] = nil R.wait = {}
       DATA.Rocket.Flight.Letters.Signed = { { N = 30, Pallets = 2, Flown = 0, Lost = 0, Due = now + 9000 } } check("parts: an order due soon goes first", step() == "Sign 31") DATA.Rocket.Flight.Letters.Signed, R.wait = {}, {}
       check("parts: the odd flight buys a wing", step() == "Buy Solar" and asked[#asked][1] == "CargoIntent" and asked[#asked][4] == 1)
@@ -504,6 +506,7 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
     LP.attrs.RocketFlightOpen, LP.attrs.Compute = nil, nil
   end
   R.LOOKS, R.BURNS = looks, burns
+  check("rocket: two looks, a full team", R.looks() == 2 and R.CREW == 12)
   BA.call, BA.core, BA.bal, BA.cash, BA.holding, workspace.GetServerTimeNow, DATA.Rocket, DATA.Staff, R.place, BA.goNear = table.unpack(kept, 1, 10)
   LP.attrs.RocketOpen, LP.attrs.ChiefHired = nil, nil
 end
