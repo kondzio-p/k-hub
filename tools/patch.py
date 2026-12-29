@@ -984,6 +984,7 @@ sub("""  desert:button({ id = "buildai.siteReport",""", """  desert:toggle({ id 
     if Config.get("buildai.spyGame") == true and not Y.hooked and not Y.hookTried then
       Y.hookTried = true
       local ok, why = Y.hook()
+      if not ok then Y.hookWhy = tostring(why) end
       if not ok then BA.note("Recorder: the game's own calls cannot be recorded: " .. tostring(why)) end
     end
   end, 10, "buildai.spyWrite")

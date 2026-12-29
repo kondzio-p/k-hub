@@ -232,6 +232,7 @@ local function callsPage(hub)
       Window.toast({ title = ok and "Copied" or "Nothing copied", text = ok and (#Y.log .. " lines") or (#Y.log == 0 and "Nothing is recorded yet." or "This executor cannot copy.") })
     end })
     panel:button({ label = "Clear", desc = "Empties the list and KHub/calls.txt.", text = "Clear", run = function() Y.clear() end })
+    local hookLine = panel:note({ text = "" })
     local list = page:section({ title = "Calls", desc = "Newest first: time, who (hub or game), the intent with what it was asked, and => the answer. The same lines are in KHub/calls.txt.", full = true })
     local rows = {}
     for index = 1, 40 do rows[index] = list:note({ text = "" }) end
@@ -239,9 +240,16 @@ local function callsPage(hub)
     local function draw()
       local show, on = Config.get("buildai.spyShow") or "all", Y.on()
       if Config.get("buildai.spyFreeze") == true and seen then return end
-      local key = Y.rev .. show .. tostring(on)
+      local hook = ""
+      if Config.get("buildai.spyGame") == true and on then
+        if Y.hooked then hook = string.format("The game's own buttons: hooked (%s). %d calls seen, %d of them in the game's folder.", tostring(Y.how), Y.hits.all, Y.hits.net)
+        elseif Y.hookWhy then hook = "The game's own buttons cannot be recorded: " .. Y.hookWhy
+        else hook = "The game's own buttons: the hook goes in within ten seconds." end
+      end
+      local key = Y.rev .. show .. tostring(on) .. hook
       if key == seen then return end
       seen = key
+      hookLine.set(hook)
       local out = Y.view(show, #rows)
       local empty = not on and "Recording is off. Switch on Record calls, then do something in the game." or "Nothing recorded yet" .. (show ~= "all" and " for this filter." or ".")
       for index, row in ipairs(rows) do row.set(out[index] or (index == 1 and empty) or "") end

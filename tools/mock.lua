@@ -296,32 +296,61 @@ do -- the recorder
   local ok, value, text = wrapped("Fine", 7, { Id = "x" }) wrapped("Other", "abc")
   check("recorder: the answer is passed on untouched", ok == true and value == 7 and text == "said")
   check("recorder: a call and its answer are a line", Y.log[1]:find('hub  Fine(7, {Id="x"})  =>  ok 7 "said"', 1, true) ~= nil and Y.log[2]:find('Other("abc")  =>  no', 1, true) ~= nil)
-  check("recorder: the file", Y.flush() == true and files["KHub/calls.txt"]:find("Other", 1, true) ~= nil and Y.flush() == false)
+  check("recorder: the file", Y.flush() == true and files["KHub/calls.txt"]:find("Other", 1, true) ~= nil and files["KHub/calls.txt"]:find("# game hook: not asked for", 1, true) == 1 and Y.flush() == false)
   for i = 1, 400 do Y.add("hub", "N" .. i, { n = 0 }, nil) end check("recorder: the last 300 only", #Y.log == 300 and Y.log[300]:find("N400", 1, true) ~= nil and Y.log[1]:find("N101", 1, true) ~= nil)
   Y.log = {} Y.add("hub", "A", { n = 0 }, "ok 1 nil") Y.add("game", "B", { n = 0 }, nil) Y.add("hub", "C", { n = 0 }, "no Busy nil") local rev = Y.rev
   local all, hub, game, refused = Y.view("all", 10), Y.view("hub", 10), Y.view("game", 10), Y.view("no", 10)
   check("recorder: the list, newest first", #all == 3 and all[1]:find(" hub  C(", 1, true) ~= nil and all[3]:find(" hub  A(", 1, true) ~= nil and #Y.view("all", 2) == 2)
   check("recorder: by who and by refusal", #hub == 2 and #game == 1 and #refused == 1 and refused[1]:find("C(", 1, true) ~= nil)
-  Y.clear() check("recorder: cleared, and the file with it", #Y.log == 0 and Y.rev > rev and files["KHub/calls.txt"] == "")
+  Y.clear() check("recorder: cleared, and the file with it", #Y.log == 0 and Y.rev > rev and files["KHub/calls.txt"]:find("Other", 1, true) == nil and files["KHub/calls.txt"]:find("game hook", 1, true) == 3)
+  for i = 1, 200 do Y.add("game", "G" .. i, { n = 0 }, nil) end for i = 1, 10 do Y.add("hub", "H" .. i, { n = 0 }, "ok 1 nil") end
+  check("recorder: the game's own lines keep their own 150, the hub's chatter does not wash them out", #Y.view("game", 999) == 150 and #Y.view("hub", 999) == 10 and Y.view("game", 1)[1]:find("G200", 1, true) ~= nil and Y.view("game", 999)[150]:find("G51", 1, true) ~= nil)
+  Y.log = {}
   -- (the game's own calls: a hook that is not there, and one that is)
   local genv = getgenv and getgenv() or _G genv.KHubSpy = nil
   local kept = { hookmetamethod, getnamecallmethod, newcclosure, checkcaller, setnamecallmethod }
   hookmetamethod, getnamecallmethod, newcclosure = nil, nil, nil
   local fine, why = Y.hook() check("recorder: no hook without the executor's functions", fine == false and tostring(why):find("cannot hook", 1, true) ~= nil)
-  local hooked, method, mine = nil, "FireServer", false
-  hookmetamethod = function(_, name, fn) hooked = fn return function(self, ...) return "passed", ... end end
+  local hooked, method, mine, reply = nil, "FireServer", false, "passed"
+  hookmetamethod = function(_, name, fn) hooked = fn return function(self, ...) if type(reply) == "function" then return reply(...) end return reply, ... end end
   getnamecallmethod, newcclosure, checkcaller, setnamecallmethod = function() return method end, function(f) return f end, function() return mine end, function() end
-  check("recorder: hooked once", Y.hook() == true and hooked ~= nil and genv.KHubSpy ~= nil)
+  local keptHook, keptInstance = hookfunction, Instance hookfunction = nil
+  check("recorder: hooked once", Y.hook() == true and hooked ~= nil and genv.KHubSpy ~= nil and Y.how == "method calls")
   local first = hooked Y.hook() check("recorder: not twice", hooked == first)
   local net = { Parent = {} } Y.netNode = net
   local own = { Name = "RF/ShopIntent", Parent = net } local other = { Name = "SayMessageRequest", Parent = {} }
   Y.log, Y.dirty = {}, false
   local out = { hooked(own, "Buy", "NodeGenZBuilt", 1) }
   check("recorder: the game's calls are passed on as they were", out[1] == "passed" and out[2] == "Buy" and out[3] == "NodeGenZBuilt" and out[4] == 1)
-  check("recorder: switched off, nothing is written down", #Y.log == 0)
+  check("recorder: switched off, nothing is written down", #Y.log == 0 and Y.hits.all == 0)
   conf["buildai.spyGame"] = true hooked(own, "Buy", "NodeGenZBuilt", 1) hooked(other, "hello") mine = true hooked(own, "Sell") mine = false method = "GetService" hooked(own, "x") method = "FireServer"
-  check("recorder: the game's call is written down, nothing outside the Net folder, nothing of the hub's, no other method", #Y.log == 1 and Y.log[1]:find('game ShopIntent("Buy", "NodeGenZBuilt", 1)', 1, true) ~= nil)
-  conf["buildai.spy"], conf["buildai.spyGame"] = nil, nil hookmetamethod, getnamecallmethod, newcclosure, checkcaller, setnamecallmethod = table.unpack(kept, 1, 5) genv.KHubSpy, Y.netNode, Y.hooked = nil, nil, nil
+  check("recorder: the game's call is written down, nothing outside the Net folder, nothing of the hub's, no other method", #Y.log == 1 and Y.log[1]:find('game ShopIntent("Buy", "NodeGenZBuilt", 1)', 1, true) ~= nil and Y.log[1]:find("(event)", 1, true) ~= nil)
+  check("recorder: what was seen, and how much of it was the game's folder", Y.hits.all == 2 and Y.hits.net == 1)
+  -- (a call that waits for the game: written with the answer, an error goes on as an error)
+  Y.log, method, reply = {}, "InvokeServer", { Success = true, Message = "fine" }
+  local got = { hooked(own, "Buy", "A", 2) }
+  check("recorder: the answer is written beside the call, and passed on", type(got[1]) == "table" and got[1].Success == true and got[2] == "Buy" and #Y.log == 1 and Y.log[1]:find('game ShopIntent("Buy", "A", 2)  =>  ok "fine" "fine"', 1, true) ~= nil)
+  reply = { Success = false, Reason = "TooFar", Message = "Too far away" } hooked(own, "Take", "B")
+  check("recorder: a refusal is a refusal", #Y.view("no", 9) == 1 and Y.view("no", 9)[1]:find('"TooFar"', 1, true) ~= nil)
+  reply = function() error("boom") end
+  local fine2, why2 = pcall(hooked, own, "Take", "C")
+  check("recorder: an error goes on as an error, and is written down", fine2 == false and tostring(why2):find("boom", 1, true) ~= nil and Y.log[#Y.log]:find("error", 1, true) ~= nil)
+  -- (the plain calls, remote.InvokeServer(remote, ...): the functions themselves)
+  genv.KHubSpy, Y.log, hooked, method, reply, mine = nil, {}, nil, "InvokeServer", "passed", false
+  local fns = {}
+  Instance = { new = function() return { InvokeServer = "i", FireServer = "f" } end }
+  hookfunction = function(_, new) fns[#fns + 1] = new return function(self, ...) return "plain", ... end end
+  check("recorder: both ways in", Y.hook() == true and #fns == 2 and Y.how == "method calls + plain calls")
+  local plainOut = { fns[1](own, "Buy", "D") }
+  check("recorder: a plain call is written down and passed on", plainOut[1] == "plain" and plainOut[2] == "Buy" and #Y.log == 1 and Y.log[1]:find('game ShopIntent("Buy", "D")', 1, true) ~= nil)
+  reply = function(...) return fns[1](own, ...) end Y.log = {}
+  hooked(own, "Buy", "E")
+  check("recorder: a call the method hook carries on to the function is written once", #Y.log == 1)
+  fns[2](own, "Fire") check("recorder: an event by the plain call", #Y.log == 2 and Y.log[2]:find("(event)", 1, true) ~= nil)
+  Y.flush(true) check("recorder: the file says how the hook stands", files["KHub/calls.txt"]:find("# game hook: on (method calls + plain calls)", 1, true) == 1)
+  hookfunction, Instance = keptHook, keptInstance
+  conf["buildai.spy"], conf["buildai.spyGame"] = nil, nil hookmetamethod, getnamecallmethod, newcclosure, checkcaller, setnamecallmethod = table.unpack(kept, 1, 5) genv.KHubSpy, Y.netNode, Y.hooked, Y.how = nil, nil, nil, nil
+  Y.hits.all, Y.hits.net = 0, 0
   writefile = keepWrite BA.call = plain
 end
 do -- the report every two minutes and a new version's code

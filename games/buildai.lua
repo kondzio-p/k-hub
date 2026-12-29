@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "c5b24e6a",
+  version = "3c331cb5",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part c5b24e6a
+-- khub part 3c331cb5
 local B = ...
 ]====],
-  size = 583991,
+  size = 588571,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -1890,6 +1890,7 @@ local function callsPage(hub)
       Window.toast({ title = ok and "Copied" or "Nothing copied", text = ok and (#Y.log .. " lines") or (#Y.log == 0 and "Nothing is recorded yet." or "This executor cannot copy.") })
     end })
     panel:button({ label = "Clear", desc = "Empties the list and KHub/calls.txt.", text = "Clear", run = function() Y.clear() end })
+    local hookLine = panel:note({ text = "" })
     local list = page:section({ title = "Calls", desc = "Newest first: time, who (hub or game), the intent with what it was asked, and => the answer. The same lines are in KHub/calls.txt.", full = true })
     local rows = {}
     for index = 1, 40 do rows[index] = list:note({ text = "" }) end
@@ -1897,9 +1898,16 @@ local function callsPage(hub)
     local function draw()
       local show, on = Config.get("buildai.spyShow") or "all", Y.on()
       if Config.get("buildai.spyFreeze") == true and seen then return end
-      local key = Y.rev .. show .. tostring(on)
+      local hook = ""
+      if Config.get("buildai.spyGame") == true and on then
+        if Y.hooked then hook = string.format("The game's own buttons: hooked (%s). %d calls seen, %d of them in the game's folder.", tostring(Y.how), Y.hits.all, Y.hits.net)
+        elseif Y.hookWhy then hook = "The game's own buttons cannot be recorded: " .. Y.hookWhy
+        else hook = "The game's own buttons: the hook goes in within ten seconds." end
+      end
+      local key = Y.rev .. show .. tostring(on) .. hook
       if key == seen then return end
       seen = key
+      hookLine.set(hook)
       local out = Y.view(show, #rows)
       local empty = not on and "Recording is off. Switch on Record calls, then do something in the game." or "Nothing recorded yet" .. (show ~= "all" and " for this filter." or ".")
       for index, row in ipairs(rows) do row.set(out[index] or (index == 1 and empty) or "") end
@@ -4022,7 +4030,7 @@ end
 --   * What the game's own interface sends (the player's mouse) needs a hook on the remotes' call method. It is installed once per game
 --     session, only passes the calls of the game's Net folder to the recorder, never touches a call and passes them all on with both
 --     switches off. The player's own chat and anything outside that folder are not looked at.
-X.spy = { log = {}, max = 300, dirty = false, rev = 0 }
+X.spy = { log = {}, max = 300, maxGame = 150, dirty = false, rev = 0, hits = { all = 0, net = 0 } }
 local Y = X.spy
 function Y.on() return Config.get("buildai.spy") == true end
 -- one value as short text
@@ -4052,8 +4060,25 @@ function Y.add(source, name, args, answer)
   local line = string.format("%s %-4s %s(%s)%s", os.date("%H:%M:%S"), source, name, table.concat(parts, ", "), answer and ("  =>  " .. answer) or "")
   local list = Y.log
   list[#list + 1] = string.sub(line, 1, 320)
-  if #list > Y.max then table.remove(list, 1) end
+  -- (the hub's own chatter keeps the last 300, the game's own buttons their own 150: neither washes the other out)
+  local tag, cap = " " .. source .. " ", source == "game" and Y.maxGame or Y.max
+  local count = 0
+  for _, text in ipairs(list) do if string.find(text, tag, 1, true) then count += 1 end end
+  while count > cap do
+    for index, text in ipairs(list) do
+      if string.find(text, tag, 1, true) then table.remove(list, index) count -= 1 break end
+    end
+  end
   Y.dirty, Y.rev = true, Y.rev + 1
+end
+-- what InvokeServer answered, as the hub reads it: ok or no, the reason or value, the text
+function Y.answer(out)
+  local first = out[1]
+  local ok, value, text
+  if type(first) == "table" and first.Success ~= nil then ok, value, text = first.Success == true, first.Reason or first.Message, first.Message
+  elseif type(first) == "table" and first.Ok ~= nil then ok, value, text = first.Ok == true, first.Code or first.Text, first.Text
+  else ok, value, text = first == true, out[2], out[3] end
+  return string.format("%s %s %s", ok and "ok" or "no", Y.text(value), Y.text(text))
 end
 -- the newest lines first: show is "all", "hub", "game" or "no" (what the game refused)
 function Y.view(show, count)
@@ -4089,7 +4114,8 @@ BA.call = Y.wrap(BA.call)
 function Y.flush(force)
   if not (Y.dirty or force) or type(writefile) ~= "function" or not B.alive then return false end
   Y.dirty = false
-  return (pcall(writefile, "KHub/calls.txt", table.concat(Y.log, "\n")))
+  local head = string.format("# game hook: %s, %d calls seen, %d of them in the game's folder", Y.hooked and ("on (" .. tostring(Y.how) .. ")") or (Y.hookWhy and ("off: " .. Y.hookWhy) or "not asked for"), Y.hits.all, Y.hits.net)
+  return (pcall(writefile, "KHub/calls.txt", head .. "\n" .. table.concat(Y.log, "\n")))
 end
 -- the game's own calls. One hook per executor session, shared by every load of the hub: a hub loaded again takes it over.
 function Y.net()
@@ -4097,34 +4123,84 @@ function Y.net()
   if not (net and net.Parent) then net = BA.net() Y.netNode = net end
   return net
 end
-function Y.seen(remote, method, args)
-  if not B.alive or not Y.on() or Config.get("buildai.spyGame") ~= true then return end
+-- a call that may be written down: nothing outside the game's Net folder, nothing when switched off. Returns what finishes the line once the
+-- game has answered (an event has no answer: it is written at once), or nil for a call that is no business of the recorder.
+function Y.seen(remote, method, args, via)
+  if not B.alive or not Y.on() or Config.get("buildai.spyGame") ~= true then return nil end
+  Y.hits.all += 1
   local net = Y.net()
-  if not net or remote.Parent ~= net then return end
-  Y.add("game", (string.gsub(remote.Name, "^R%a/", "")), args, method == "FireServer" and "(event)" or nil)
+  if not net or remote.Parent ~= net then return nil end
+  Y.hits.net += 1
+  local name = (string.gsub(remote.Name, "^R%a/", ""))
+  if method ~= "InvokeServer" then
+    Y.add("game", name, args, "(event)")
+    return function() end
+  end
+  return function(out)
+    local text
+    if out and out[1] == false then text = "error " .. Y.text(out[2])
+    else text = Y.answer(table.pack(table.unpack(out or { true }, 2, out and out.n or 1))) end
+    Y.add("game", name, args, text)
+  end
 end
+-- One hook per executor session, shared by every load of the hub: a hub loaded again takes it over. Two ways in, because a game can call a
+-- remote as remote:InvokeServer(...) (the method) or as remote.InvokeServer(remote, ...) (the plain function): the first is caught at the
+-- metatable, the second at the functions themselves. A call is never changed, held back or answered: it is run as it was, and written down.
 function Y.hook()
   local env = type(getgenv) == "function" and getgenv() or _G
   local shared = env.KHubSpy
   if not shared then
     if not (type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" and type(newcclosure) == "function") then return false, "this executor cannot hook calls" end
-    shared = {}
+    shared = { busy = {}, how = {} }
+    local function mine() return type(checkcaller) == "function" and checkcaller() end
+    local function run(old, via, self, method, ...)
+      if not shared.seen or mine() then return old(self, ...) end
+      local ok, finish = pcall(shared.seen, self, method, table.pack(...), via)
+      if type(setnamecallmethod) == "function" and via == "method" then pcall(setnamecallmethod, method) end
+      if not (ok and type(finish) == "function") then return old(self, ...) end
+      if method ~= "InvokeServer" then
+        pcall(finish)
+        return old(self, ...)
+      end
+      local out = table.pack(pcall(old, self, ...))
+      pcall(finish, out)
+      if not out[1] then error(out[2], 0) end
+      return table.unpack(out, 2, out.n)
+    end
     local old
     local fine, why = pcall(function()
       old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
         local method = getnamecallmethod()
-        if (method == "InvokeServer" or method == "FireServer") and shared.seen and not (type(checkcaller) == "function" and checkcaller()) then
-          pcall(shared.seen, self, method, table.pack(...))
-          if type(setnamecallmethod) == "function" then pcall(setnamecallmethod, method) end
-        end
-        return old(self, ...)
+        if method ~= "InvokeServer" and method ~= "FireServer" then return old(self, ...) end
+        local thread = coroutine.running()
+        shared.busy[thread] = true
+        local out = table.pack(pcall(run, old, "method", self, method, ...))
+        shared.busy[thread] = nil
+        if not out[1] then error(out[2], 0) end
+        return table.unpack(out, 2, out.n)
       end))
     end)
     if not fine then return false, tostring(why) end
+    shared.how[#shared.how + 1] = "method calls"
+    if type(hookfunction) == "function" then
+      local made = pcall(function()
+        local rf, re = Instance.new("RemoteFunction"), Instance.new("RemoteEvent")
+        local oldInvoke, oldFire
+        oldInvoke = hookfunction(rf.InvokeServer, newcclosure(function(self, ...)
+          if shared.busy[coroutine.running()] then return oldInvoke(self, ...) end
+          return run(oldInvoke, "function", self, "InvokeServer", ...)
+        end))
+        oldFire = hookfunction(re.FireServer, newcclosure(function(self, ...)
+          if shared.busy[coroutine.running()] then return oldFire(self, ...) end
+          return run(oldFire, "function", self, "FireServer", ...)
+        end))
+      end)
+      if made then shared.how[#shared.how + 1] = "plain calls" end
+    end
     env.KHubSpy = shared
   end
   shared.seen = Y.seen
-  Y.hooked = true
+  Y.hooked, Y.how = true, table.concat(shared.how, " + ")
   return true
 end
 local function want()
@@ -4189,6 +4265,7 @@ local function want()
     if Config.get("buildai.spyGame") == true and not Y.hooked and not Y.hookTried then
       Y.hookTried = true
       local ok, why = Y.hook()
+      if not ok then Y.hookWhy = tostring(why) end
       if not ok then BA.note("Recorder: the game's own calls cannot be recorded: " .. tostring(why)) end
     end
   end, 10, "buildai.spyWrite")
