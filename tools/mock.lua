@@ -457,9 +457,10 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
     do -- the station grows: every second flight takes its parts
       local kept2 = { BA.core, BA.bal, BA.price, BA.coming, BA.orderRoom, BA.deliveryHold, R.nodePallets, R.clients, BA.row }
       local now, rows, ready, seen = workspace.GetServerTimeNow(), { { Kind = "Solar", Count = 1 }, { Kind = "Nodes", Count = 4 } }, 0, 0
-      BA.core = function(n) if n == "Orbit" then return { Layout = function() return { Core = core } end, Plan = function() return { Rows = rows, Servers = 28 } end } end return kept2[1](n) end
+      BA.core = function(n) if n == "Orbit" then return { Layout = function() return { Core = core } end, Plan = function() return { Rows = rows, Servers = 28 } end } end
+        if n == "Economy" then return { Item = function(id) return id == "NodeGenZBuilt" and { Price = 4e9 } or nil end } end return kept2[1](n) end
       BA.bal = function(n) if n == "Station" then return { Parts = { Solar = { Price = 8e9 } }, PartIds = {} } end return kept2[2](n) end
-      BA.price = function() return 4e9 end BA.coming = function() return {} end BA.orderRoom = function() return 5 end BA.deliveryHold = function() return false end
+      BA.price = function() return math.huge end BA.coming = function() return {} end BA.orderRoom = function() return 5 end BA.deliveryHold = function() return false end
       R.nodePallets = function() return ready, seen end R.clients = function() return {} end
       for _, one in pairs(v.Sections) do one.At = "Floor" end v.Computers = { 1, 2, 3 } v.Manifest, v.Queue, R.wait, pallets = {}, {}, {}, {} cash = 2e12
       DATA.Rocket.Station = { Bank = {}, Starter = 4 } DATA.Rocket.Flight.Letters = { Signed = {}, Offers = { { N = 31, Pallets = 3, At = now } } }

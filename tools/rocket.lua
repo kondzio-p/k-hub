@@ -370,6 +370,17 @@ function R.nodePallets()
   local ready = tonumber(B.LP:GetAttribute("RocketNodesLoose")) or 0
   return ready, math.max(ready, seen)
 end
+-- what one of the station's servers costs. The store lists it only to those with the station's key, and the hub's catalogue is read without
+-- one, so BA.price does not know it (2.10 took it for priceless and bought none): the game's own record of the item is asked
+function R.serverPrice()
+  local economy = BA.core("Economy")
+  if economy and type(economy.Item) == "function" then
+    local ok, item = pcall(economy.Item, R.SERVER)
+    local price = ok and type(item) == "table" and tonumber(item.Price)
+    if price and price > 0 then return price end
+  end
+  return BA.price(R.SERVER)
+end
 -- the servers already up there: as counted on the last visit, with those that came into the lock since
 function R.serversUp(station)
   local last = Config.get("buildai.stationServers")
@@ -411,7 +422,7 @@ function R.parts(s, slots, loose, open)
     end
     out.have[kind] = have
   end
-  local parts, server = BA.bal("Station").Parts, BA.price(R.SERVER)
+  local parts, server = BA.bal("Station").Parts, R.serverPrice()
   local rails = 0
   for _, row in ipairs(plan.Rows) do if row.Kind == "Nodes" then rails = tonumber(plan.Servers) or 0 end end
   local function price(kind) return kind == "Nodes" and server * 8 or tonumber(parts[kind] and parts[kind].Price) or math.huge end
