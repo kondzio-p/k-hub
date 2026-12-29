@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "1fc9ef7f",
+  version = "b2b58508",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part 1fc9ef7f
+-- khub part b2b58508
 local B = ...
 ]====],
-  size = 575716,
+  size = 580806,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -3979,6 +3979,97 @@ function X.stationLine()
   return "Station: " .. (V.count or "not visited yet") .. (V.refusal and ("  ·  last: " .. V.refusal) or "")
 end
 
+-- ---- the recorder: what is sent to the game's intents and what comes back, written to KHub/calls.txt (it only looks: nothing is changed or sent)
+--   * The hub's own calls are taken at BA.call, with the game's answer.
+--   * What the game's own interface sends (the player's mouse) needs a hook on the remotes' call method. It is installed once per game
+--     session, only passes the calls of the game's Net folder to the recorder, never touches a call and passes them all on with both
+--     switches off. The player's own chat and anything outside that folder are not looked at.
+X.spy = { log = {}, max = 300, dirty = false }
+local Y = X.spy
+function Y.on() return Config.get("buildai.spy") == true end
+-- one value as short text
+function Y.text(value, depth)
+  local kind = type(value)
+  if kind == "string" then return string.format("%q", string.sub(value, 1, 40)) end
+  if kind == "table" then
+    depth = depth or 0
+    if depth >= 2 then return "{..}" end
+    local parts, count = {}, 0
+    for key, item in pairs(value) do
+      count += 1
+      if count > 8 then parts[#parts + 1] = ".." break end
+      parts[#parts + 1] = (type(key) == "number" and "" or tostring(key) .. "=") .. Y.text(item, depth + 1)
+    end
+    return "{" .. table.concat(parts, ",") .. "}"
+  end
+  if kind == "userdata" then
+    local ok, name = pcall(function() return value.Name end)
+    return ok and type(name) == "string" and "<" .. name .. ">" or "<object>"
+  end
+  return tostring(value)
+end
+function Y.add(source, name, args, answer)
+  local parts = {}
+  for index = 1, math.min(args.n or #args, 6) do parts[index] = Y.text(args[index]) end
+  local line = string.format("%s %-4s %s(%s)%s", os.date("%H:%M:%S"), source, name, table.concat(parts, ", "), answer and ("  =>  " .. answer) or "")
+  local list = Y.log
+  list[#list + 1] = string.sub(line, 1, 320)
+  if #list > Y.max then table.remove(list, 1) end
+  Y.dirty = true
+end
+-- BA.call, with what it was asked and what the game said
+function Y.wrap(plain)
+  return function(name, ...)
+    if not Y.on() then return plain(name, ...) end
+    local args = table.pack(...)
+    local ok, value, text = plain(name, ...)
+    pcall(Y.add, "hub", name, args, string.format("%s %s %s", ok and "ok" or "no", Y.text(value), Y.text(text)))
+    return ok, value, text
+  end
+end
+BA.call = Y.wrap(BA.call)
+-- the file: the last calls, written at most every ten seconds and only when something is new
+function Y.flush(force)
+  if not (Y.dirty or force) or type(writefile) ~= "function" or not B.alive then return false end
+  Y.dirty = false
+  return (pcall(writefile, "KHub/calls.txt", table.concat(Y.log, "\n")))
+end
+-- the game's own calls. One hook per executor session, shared by every load of the hub: a hub loaded again takes it over.
+function Y.net()
+  local net = Y.netNode
+  if not (net and net.Parent) then net = BA.net() Y.netNode = net end
+  return net
+end
+function Y.seen(remote, method, args)
+  if not B.alive or not Y.on() or Config.get("buildai.spyGame") ~= true then return end
+  local net = Y.net()
+  if not net or remote.Parent ~= net then return end
+  Y.add("game", (string.gsub(remote.Name, "^R%a/", "")), args, method == "FireServer" and "(event)" or nil)
+end
+function Y.hook()
+  local env = type(getgenv) == "function" and getgenv() or _G
+  local shared = env.KHubSpy
+  if not shared then
+    if not (type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" and type(newcclosure) == "function") then return false, "this executor cannot hook calls" end
+    shared = {}
+    local old
+    local fine, why = pcall(function()
+      old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+        local method = getnamecallmethod()
+        if (method == "InvokeServer" or method == "FireServer") and shared.seen and not (type(checkcaller) == "function" and checkcaller()) then
+          pcall(shared.seen, self, method, table.pack(...))
+          if type(setnamecallmethod) == "function" then pcall(setnamecallmethod, method) end
+        end
+        return old(self, ...)
+      end))
+    end)
+    if not fine then return false, tostring(why) end
+    env.KHubSpy = shared
+  end
+  shared.seen = Y.seen
+  Y.hooked = true
+  return true
+end
 local function want()
   local O = X.O
 ]====] },
@@ -4034,6 +4125,18 @@ local function want()
   Motion.every(function()
     if Config.get("buildai.autoReport") ~= false then BA.logNow() end
   end, 1 / 120, "buildai.autoReport")
+  desert:toggle({ id = "buildai.spy", label = "Record calls", desc = "Writes what the hub sends to the game and what the game answers to KHub/calls.txt, the last 300. It only looks. Sent nowhere.", default = false })
+  desert:toggle({ id = "buildai.spyGame", label = "Also the game's own calls", desc = "Needs the switch above. Hooks the game's remote calls once, to write down what its own buttons send. Passes every call on untouched.", default = false })
+  Motion.every(function()
+    local Y = BA.extra and BA.extra.spy
+    if not Y or not Y.on() then return end
+    Y.flush()
+    if Config.get("buildai.spyGame") == true and not Y.hooked and not Y.hookTried then
+      Y.hookTried = true
+      local ok, why = Y.hook()
+      if not ok then BA.note("Recorder: the game's own calls cannot be recorded: " .. tostring(why)) end
+    end
+  end, 10, "buildai.spyWrite")
   desert:toggle({ id = "buildai.readCode", label = "Read new game versions", desc = "Once per update, so the farm can be fixed for it.", default = true })
   task.delay(45, function()
     if B.alive and Config.get("buildai.readCode") ~= false then BA.readVersion() end

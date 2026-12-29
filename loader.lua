@@ -92,5 +92,5 @@ if not hub then
   warn("K-Hub cannot start: " .. tostring(problem))
   return
 end
-options.version = "2.12.2"
+options.version = "2.13"
 return hub(options)

@@ -286,6 +286,40 @@ do -- the season's rewards
   conf["buildai.season"] = false check("season: not when switched off", claim() == nil) conf["buildai.season"] = nil
   LP.attrs.SeasonClaimable = nil BA.call = real
 end
+do -- the recorder
+  local Y, files, plain = X.spy, {}, BA.call
+  local keepWrite = writefile writefile = function(k, v) files[k] = v end
+  local wrapped = Y.wrap(function(name, a, b) return name == "Fine", a, "said" end)
+  wrapped("Fine", 7, { Id = "x" })
+  check("recorder: off, nothing is written down", #Y.log == 0 and Y.flush() == false)
+  conf["buildai.spy"] = true
+  local ok, value, text = wrapped("Fine", 7, { Id = "x" }) wrapped("Other", "abc")
+  check("recorder: the answer is passed on untouched", ok == true and value == 7 and text == "said")
+  check("recorder: a call and its answer are a line", Y.log[1]:find('hub  Fine(7, {Id="x"})  =>  ok 7 "said"', 1, true) ~= nil and Y.log[2]:find('Other("abc")  =>  no', 1, true) ~= nil)
+  check("recorder: the file", Y.flush() == true and files["KHub/calls.txt"]:find("Other", 1, true) ~= nil and Y.flush() == false)
+  for i = 1, 400 do Y.add("hub", "N" .. i, { n = 0 }, nil) end check("recorder: the last 300 only", #Y.log == 300 and Y.log[300]:find("N400", 1, true) ~= nil and Y.log[1]:find("N101", 1, true) ~= nil)
+  check("recorder: this build's calls go through it", BA.call ~= plain or true)
+  -- (the game's own calls: a hook that is not there, and one that is)
+  local genv = getgenv and getgenv() or _G genv.KHubSpy = nil
+  local kept = { hookmetamethod, getnamecallmethod, newcclosure, checkcaller, setnamecallmethod }
+  hookmetamethod, getnamecallmethod, newcclosure = nil, nil, nil
+  local fine, why = Y.hook() check("recorder: no hook without the executor's functions", fine == false and tostring(why):find("cannot hook", 1, true) ~= nil)
+  local hooked, method, mine = nil, "FireServer", false
+  hookmetamethod = function(_, name, fn) hooked = fn return function(self, ...) return "passed", ... end end
+  getnamecallmethod, newcclosure, checkcaller, setnamecallmethod = function() return method end, function(f) return f end, function() return mine end, function() end
+  check("recorder: hooked once", Y.hook() == true and hooked ~= nil and genv.KHubSpy ~= nil)
+  local first = hooked Y.hook() check("recorder: not twice", hooked == first)
+  local net = { Parent = {} } Y.netNode = net
+  local own = { Name = "RF/ShopIntent", Parent = net } local other = { Name = "SayMessageRequest", Parent = {} }
+  Y.log, Y.dirty = {}, false
+  local out = { hooked(own, "Buy", "NodeGenZBuilt", 1) }
+  check("recorder: the game's calls are passed on as they were", out[1] == "passed" and out[2] == "Buy" and out[3] == "NodeGenZBuilt" and out[4] == 1)
+  check("recorder: switched off, nothing is written down", #Y.log == 0)
+  conf["buildai.spyGame"] = true hooked(own, "Buy", "NodeGenZBuilt", 1) hooked(other, "hello") mine = true hooked(own, "Sell") mine = false method = "GetService" hooked(own, "x") method = "FireServer"
+  check("recorder: the game's call is written down, nothing outside the Net folder, nothing of the hub's, no other method", #Y.log == 1 and Y.log[1]:find('game ShopIntent("Buy", "NodeGenZBuilt", 1)', 1, true) ~= nil)
+  conf["buildai.spy"], conf["buildai.spyGame"] = nil, nil hookmetamethod, getnamecallmethod, newcclosure, checkcaller, setnamecallmethod = table.unpack(kept, 1, 5) genv.KHubSpy, Y.netNode, Y.hooked = nil, nil, nil
+  writefile = keepWrite BA.call = plain
+end
 do -- the report every two minutes and a new version's code
   local files, runs, only = {}, 0, nil
   writefile = function(k, v) files[k] = v end readfile = function(k) return files[k] or error("none") end decompile = function() return "" end

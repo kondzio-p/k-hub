@@ -927,7 +927,7 @@ sub("""  local found
 # the season's missions and the Frost Shop (season.lua)
 sub("""local function want()
   local O = X.O
-""", (root / "tools/season.lua").read_text(encoding="utf-8") + (root / "tools/workshop.lua").read_text(encoding="utf-8") + (root / "tools/rocket.lua").read_text(encoding="utf-8") + (root / "tools/station.lua").read_text(encoding="utf-8") + """local function want()
+""", (root / "tools/season.lua").read_text(encoding="utf-8") + (root / "tools/workshop.lua").read_text(encoding="utf-8") + (root / "tools/rocket.lua").read_text(encoding="utf-8") + (root / "tools/station.lua").read_text(encoding="utf-8") + (root / "tools/spy.lua").read_text(encoding="utf-8") + """local function want()
   local O = X.O
 """)
 sub("""  if O.crate and due("crate", 20) then
@@ -975,6 +975,18 @@ sub("""  desert:button({ id = "buildai.siteReport",""", """  desert:toggle({ id 
   Motion.every(function()
     if Config.get("buildai.autoReport") ~= false then BA.logNow() end
   end, 1 / 120, "buildai.autoReport")
+  desert:toggle({ id = "buildai.spy", label = "Record calls", desc = "Writes what the hub sends to the game and what the game answers to KHub/calls.txt, the last 300. It only looks. Sent nowhere.", default = false })
+  desert:toggle({ id = "buildai.spyGame", label = "Also the game's own calls", desc = "Needs the switch above. Hooks the game's remote calls once, to write down what its own buttons send. Passes every call on untouched.", default = false })
+  Motion.every(function()
+    local Y = BA.extra and BA.extra.spy
+    if not Y or not Y.on() then return end
+    Y.flush()
+    if Config.get("buildai.spyGame") == true and not Y.hooked and not Y.hookTried then
+      Y.hookTried = true
+      local ok, why = Y.hook()
+      if not ok then BA.note("Recorder: the game's own calls cannot be recorded: " .. tostring(why)) end
+    end
+  end, 10, "buildai.spyWrite")
   desert:toggle({ id = "buildai.readCode", label = "Read new game versions", desc = "Once per update, so the farm can be fixed for it.", default = true })
   task.delay(45, function()
     if B.alive and Config.get("buildai.readCode") ~= false then BA.readVersion() end
