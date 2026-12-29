@@ -945,6 +945,10 @@ sub("""  free:toggle({ id = "buildai.crate", label = "Daily crate",""", """  fre
   free:toggle({ id = "buildai.launchSoon", label = "Launch soon", desc = "Skips the extra engine tests of a new booster for the next launch. Turns itself off.", default = false })
   free:toggle({ id = "buildai.watchLaunch", label = "Watch the launch", desc = "Takes you to the launch console and opens the game's broadcast, about two and a half minutes.", default = true })
   free:toggle({ id = "buildai.station", label = "Station", desc = "Rides up once the core stands: opens the wings, wires the racks, racks the servers, rides down.", default = true })
+  local launchLine = free:note({ icon = "info", text = "" })
+  Motion.every(function()
+    if launchLine.frame.Parent and Window.anyOpen() then launchLine.set(X.launchClock() or "Next launch: no rocket program yet") end
+  end, 0.5, "buildai.launchLine")
   local stationLine = free:note({ icon = "info", text = "" })
   Motion.every(function()
     if stationLine.frame.Parent and Window.anyOpen() then stationLine.set(X.stationLine()) end

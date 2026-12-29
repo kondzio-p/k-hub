@@ -1,7 +1,7 @@
 -- khub edits
 -- Made by tools/patch.py. Do not edit by hand.
 return {
-  version = "fd2e9ffa",
+  version = "2cce4557",
   source = "https://raw.githubusercontent.com/Mrzaytoon/based-hub/625ce12d0459a4b02f4eb0e189743a129849aee6/BasedHub.lua",
   from = [====[
 do -- buildai.lua
@@ -10,10 +10,10 @@ do -- buildai.lua
 do -- glorybound.lua
 ]====],
   head = [====[
--- khub part fd2e9ffa
+-- khub part 2cce4557
 local B = ...
 ]====],
-  size = 570391,
+  size = 575325,
   edits = {
     { [====[
 local TIERS = { "Garage", "Apartment", "SmallWarehouse", "BigWarehouse" }
@@ -1921,10 +1921,13 @@ local function statusPage(hub)
   -- the hub's own line, there with the window closed too
   hub:live(function()
     if not BA.started then return "Starting" end
-    if BA.paused() then return "Paused while you play" end
-    if BA.job then return BA.job end
+    -- (the countdown to the next rocket stays in sight, with the window closed too)
+    local launch = X and X.launchClock and X.launchClock(true)
+    launch = launch and "  ·  " .. launch or ""
+    if BA.paused() then return "Paused while you play" .. launch end
+    if BA.job then return BA.job .. launch end
     local idle = BA.idleSince and os.clock() - BA.idleSince or 0
-    return idle < 4 and "Choosing the next job" or "Nothing to do for " .. clockText(idle)
+    return (idle < 4 and "Choosing the next job" or "Nothing to do for " .. clockText(idle)) .. launch
   end)
 end
 BA.statusPage = statusPage
@@ -3494,12 +3497,92 @@ function X.rocketJob()
     else R.act(one) end
   end }
 end
+-- ---- when the next rocket leaves, in seconds: the engineers' list at the speed the game itself works it, what is not on the list yet, the
+-- materials still on their way, the test stand and the way to the pad. nil and a word when that cannot be told.
+R.OVERHEAD = { burn = 45, pad = 30 }
+function R.left(s)
+  local RK, v, rules, F = s.RK, s.v, s.rules, BA.bal("Flight") or {}
+  if v.Flight then return nil, "in flight" end
+  local rate = tonumber(RK.Rate(s.team)) or 0
+  if rate <= 0 then return nil, "no engineers" end
+  local save, t = BA.data().Rocket, 0
+  local function work(n) t += (tonumber(n) or 0) * 60 / rate end
+  local function moveTime(kind) return tonumber(rules.Moves and rules.Moves[kind] and rules.Moves[kind].Seconds) or 180 end
+  local moving = 0
+  if RK.Moving(v, s.now) then moving = math.max(0, (tonumber(v.Move.T0) or s.now) + (tonumber(v.Move.Seconds) or 0) - s.now) end
+  local bay = v.Sections.EngineBay
+  if bay and bay.At == "Pad" then return moving + R.OVERHEAD.pad end
+  local looks, refurbish, loading = {}, false, 0
+  for _, item in ipairs(v.Queue) do
+    t += (tonumber(RK.ItemLeft(v, item)) or 0) * 60 / math.max(tonumber(RK.ItemRate(v, item, s.team)) or rate, 0.01)
+    if item.Kind == "Inspect" then looks[item.Section] = (looks[item.Section] or 0) + 1
+    elseif item.Kind == "Refurbish" then refurbish = true
+    elseif item.Kind == "Load" then loading += #(item.Pallets or {}) end
+  end
+  local worn = false
+  for _, n in pairs(type(v.Wear) == "table" and v.Wear or {}) do worn = worn or (tonumber(n) or 0) > 0 end
+  if worn and not refurbish then work(F.Refurbish and F.Refurbish.Work or 120) end
+  if s.coreUp then work(math.max(0, R.BAY - #(v.Manifest or {}) - loading) * (tonumber(F.Load and F.Load.PerPallet) or 10)) end
+  for _, section in ipairs(rules.Sections) do
+    local one = v.Sections[section.Id]
+    if not one then
+      -- (the engineers do the rest of their list while the material is on its way)
+      local there, known = 0, false
+      for _, lot in ipairs(s.sup.Lots) do
+        if lot.Section == section.Id and lot.State ~= "Back" then
+          known = true
+          if lot.State == "Coming" then there = math.max(there, (tonumber(lot.Due) or s.now) - s.now + 300)
+          elseif lot.State == "Checking" then there = math.max(there, (tonumber(lot.Until) or s.now) - s.now) end
+        end
+      end
+      if not known then return nil, "materials not ordered yet" end
+      t = math.max(t, there)
+      work(section.Work)
+    end
+    work(math.max(0, R.looks() - (one and one.Insp or 0) - (looks[section.Id] or 0)) * (tonumber(section.Inspect) or 0))
+    local fire = section.Id == "EngineBay" and "EngineFire" or section.Id == "UpperStage" and "UpperFire"
+    local burns = fire and math.max(0, R.burns(fire) - (one and one.Fires and one.Fires[fire] or 0)) or 0
+    if burns > 0 then t += burns * R.OVERHEAD.burn + moveTime("ToFloor") + (one and one.At == "Stand" and 0 or moveTime("ToStand")) end
+  end
+  local flight = BA.core("Flight")
+  if flight and flight.Miss(flight.Read(save.Flight), nil) > 0.11 then t = math.max(t, 1200) end
+  return math.max(t, moving) + moveTime("RollOut") + R.OVERHEAD.pad
+end
+-- counted down between two readings, so it runs by the second and no one waits for the save to be read
+function X.launchEta()
+  if BA.help or Config.get("buildai.rocket") == false then return nil end
+  local now, seen = os.clock(), R.eta
+  if not seen or now - seen.at > 5 then
+    local ok, s = pcall(R.read)
+    seen = { at = now }
+    if ok and s then
+      s.coreUp = R.coreUp()
+      if s.coreUp and not R.flights() then seen.why = "client flights are off"
+      else
+        local fine, left, why = pcall(R.left, s)
+        if fine then seen.left, seen.why = left, why end
+      end
+    end
+    R.eta = seen
+  end
+  return seen.left and math.max(0, seen.left - (now - seen.at)), seen.why
+end
+function X.launchClock(short)
+  local left, why = X.launchEta()
+  if not left then return not short and why and "Next launch: " .. why or nil end
+  local n = math.floor(left)
+  local text = n >= 3600 and string.format("%d:%02d:%02d", n // 3600, n // 60 % 60, n % 60) or string.format("%d:%02d", n // 60, n % 60)
+  if n <= 0 then text = "any moment" end
+  return short and "launch " .. text or "Next launch in about " .. text
+end
 -- What the rocket waits for, for the Status page: the lots on their way or being checked, and the engineers' work.
 function X.rocketWaits()
   local list = {}
   if BA.help or Config.get("buildai.rocket") == false then return list end
   local ok, s = pcall(R.read)
   if not ok or not s then return list end
+  local clock = X.launchClock()
+  if clock then list[#list + 1] = "Rocket: " .. string.lower(string.sub(clock, 1, 1)) .. string.sub(clock, 2) end
   local coming, checking, first = 0, 0, math.huge
   for _, lot in ipairs(s.sup.Lots) do
     if lot.State == "Coming" then coming += 1 first = math.min(first, (tonumber(lot.Due) or s.now) - s.now)
@@ -3916,6 +3999,10 @@ local function want()
   free:toggle({ id = "buildai.launchSoon", label = "Launch soon", desc = "Skips the extra engine tests of a new booster for the next launch. Turns itself off.", default = false })
   free:toggle({ id = "buildai.watchLaunch", label = "Watch the launch", desc = "Takes you to the launch console and opens the game's broadcast, about two and a half minutes.", default = true })
   free:toggle({ id = "buildai.station", label = "Station", desc = "Rides up once the core stands: opens the wings, wires the racks, racks the servers, rides down.", default = true })
+  local launchLine = free:note({ icon = "info", text = "" })
+  Motion.every(function()
+    if launchLine.frame.Parent and Window.anyOpen() then launchLine.set(X.launchClock() or "Next launch: no rocket program yet") end
+  end, 0.5, "buildai.launchLine")
   local stationLine = free:note({ icon = "info", text = "" })
   Motion.every(function()
     if stationLine.frame.Parent and Window.anyOpen() then stationLine.set(X.stationLine()) end

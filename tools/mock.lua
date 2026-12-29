@@ -505,6 +505,25 @@ do -- the rocket: the steps in their order, on small rules of the same shape (th
     BA.core, BA.bal, R.loose, R.computer, RK.CanMove = table.unpack(real, 1, 5) R.missing = 0
     LP.attrs.RocketFlightOpen, LP.attrs.Compute = nil, nil
   end
+  do -- the countdown to the next launch
+    local keep, read, up, fl = { RK.Rate, RK.ItemLeft, RK.ItemRate, RK.Moving }, R.read, R.coreUp, R.flights
+    local s = { RK = RK, now = 5000, team = {}, sup = { Lots = {} }, rules = { Sections = { { Id = "UpperStage", Work = 180, Inspect = 80 } }, Moves = { RollOut = { Seconds = 180 }, ToStand = { Seconds = 45 }, ToFloor = { Seconds = 45 } } },
+      v = { Queue = {}, Sections = {}, Manifest = {}, Wear = {} } }
+    RK.Rate = function() return 10 end RK.ItemLeft = function(_, item) return item.Need - item.Work end RK.ItemRate = RK.Rate RK.Moving = function() return s.moving end
+    R.read = function() return s end R.coreUp = function() return true end R.flights = function() return true end
+    local function eta() R.eta = nil return X.launchEta() end
+    local left, why = eta() check("countdown: not without materials", left == nil and why == "materials not ordered yet" and X.launchClock(true) == nil and X.launchClock():find("materials") ~= nil)
+    s.v.Sections.UpperStage = { Insp = 2, At = "Floor", Fires = { UpperFire = 2 } } for i = 1, 8 do s.v.Manifest[i] = { K = "Client" } end
+    check("countdown: the way to the pad alone", eta() == 210)
+    s.v.Queue = { { Kind = "Refurbish", Need = 120, Work = 60 } } check("countdown: the engineers' list", eta() == 570)
+    s.v.Manifest[8] = nil check("countdown: a pallet still to load", eta() == 630)
+    clock = clock + 3 check("countdown: runs by the second", X.launchEta() == 627 and X.launchClock(true) == "launch 10:27") clock = clock + 3
+    s.v.Sections.UpperStage, s.sup.Lots = nil, { { Section = "UpperStage", State = "Coming", Due = 5000 + 1200 } }
+    check("countdown: waits for the lot, then builds, looks and burns", eta() == 1500 + 1080 + 960 + 2 * 45 + 90 + 210)
+    s.v.Flight = {} left, why = eta() check("countdown: in flight", left == nil and why == "in flight") s.v.Flight = nil
+    R.flights = function() return false end check("countdown: none without flights", eta() == nil)
+    RK.Rate, RK.ItemLeft, RK.ItemRate, RK.Moving = table.unpack(keep, 1, 4) R.read, R.coreUp, R.flights, R.eta = read, up, fl, nil
+  end
   R.LOOKS, R.BURNS = looks, burns
   check("rocket: two looks, a full team", R.looks() == 2 and R.CREW == 12)
   BA.call, BA.core, BA.bal, BA.cash, BA.holding, workspace.GetServerTimeNow, DATA.Rocket, DATA.Staff, R.place, BA.goNear = table.unpack(kept, 1, 10)

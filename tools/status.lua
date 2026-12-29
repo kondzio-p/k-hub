@@ -263,10 +263,13 @@ local function statusPage(hub)
   -- the hub's own line, there with the window closed too
   hub:live(function()
     if not BA.started then return "Starting" end
-    if BA.paused() then return "Paused while you play" end
-    if BA.job then return BA.job end
+    -- (the countdown to the next rocket stays in sight, with the window closed too)
+    local launch = X and X.launchClock and X.launchClock(true)
+    launch = launch and "  ·  " .. launch or ""
+    if BA.paused() then return "Paused while you play" .. launch end
+    if BA.job then return BA.job .. launch end
     local idle = BA.idleSince and os.clock() - BA.idleSince or 0
-    return idle < 4 and "Choosing the next job" or "Nothing to do for " .. clockText(idle)
+    return (idle < 4 and "Choosing the next job" or "Nothing to do for " .. clockText(idle)) .. launch
   end)
 end
 BA.statusPage = statusPage
